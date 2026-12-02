@@ -3,13 +3,13 @@ import { BarLoad } from "@/app/ui/bar-load";
 import { Clock, Notation, Num } from "@/app/ui/notation";
 import type { PublicBlock, PublicSet } from "@/src/lib/public-data";
 import {
-  formatDistance, formatNumber, type Measures, platesPerSide, STANDARD_BAR_KG, topSet, type FieldInfo,
+  formatDistance, formatNumber, type Measures, platesPerSide, STANDARD_BAR_KG, topSet, unilateralSides, type FieldInfo,
 } from "@/src/lib/workout-doc";
 import styles from "../public.module.css";
 
 /** Whether a set carries anything Notation can write. */
-export function hasValue({ load, reps, duration, distance }: Measures): boolean {
-  return load !== null || reps !== null || duration !== null || distance !== null;
+export function hasValue({ load, reps, repsRight = null, duration, distance }: Measures): boolean {
+  return load !== null || reps !== null || repsRight !== null || duration !== null || distance !== null;
 }
 
 /** One decimal, with the point kept narrow: 83.6, 7.0. */
@@ -21,7 +21,7 @@ export function Dec({ value }: { value: number }) {
 /** The block's top set, only when it can be drawn as plates on the bar. */
 export function topOf(block: PublicBlock): { load: number } | null {
   if (block.exercise.equipment !== "barbell") return null;
-  const top = topSet(block.sets.map((set) => ({ warmup: set.warmup, actual: set.measures, loggedAt: "logged" })));
+  const top = topSet(block.sets.map((set) => ({ warmup: set.warmup, actual: set.measures, loggedAt: "logged" })), block.exercise.unilateral);
   const load = top?.actual.load ?? null;
   if (load === null || platesPerSide(load, block.exercise.barKg ?? STANDARD_BAR_KG) === null) return null;
   return { load };
@@ -41,6 +41,7 @@ export function notedFields(block: PublicBlock, fields: FieldInfo[]): FieldInfo[
 export function SetTable({ block, fields }: { block: PublicBlock; fields: FieldInfo[] }) {
   const { exercise, sets } = block;
   const barbell = exercise.equipment === "barbell";
+  const unilateral = exercise.unilateral && (exercise.tracking === "weight_reps" || exercise.tracking === "bodyweight_reps");
   const noted = notedFields(block, fields);
 
   let working = 0;
@@ -56,10 +57,23 @@ export function SetTable({ block, fields }: { block: PublicBlock; fields: FieldI
       ? <BarLoad load={measures.load} barKg={exercise.barKg} size="inline" /> : null,
   };
   const reps = (loaded: (set: PublicSet) => boolean): Column => ({
-    head: "Reps", className: styles.cReps,
-    cell: (set) => set.measures.reps === null ? null : <>
-      {loaded(set) && <span className={styles.times} aria-hidden="true">×</span>}{set.measures.reps}
-    </>,
+    head: unilateral ? <><span aria-hidden="true">L / R</span><span className="sr">Reps, left and right</span></> : "Reps",
+    className: styles.cReps,
+    cell: (set) => {
+      if (!unilateral) {
+        return set.measures.reps === null ? null : <>
+          {loaded(set) && <span className={styles.times} aria-hidden="true">×</span>}{set.measures.reps}
+        </>;
+      }
+      const { left, right } = unilateralSides(set.measures);
+      if (left === null && right === null) return null;
+      const spoken = left !== null && right !== null ? `${left} left, ${right} right` : `${right} right`;
+      return <span className="num nowrap">
+        {loaded(set) && <span className={styles.times} aria-hidden="true">×</span>}
+        <span aria-hidden="true">{left ?? "–"}<span className="sep">/</span>{right ?? "–"}</span>
+        <span className="sr">{spoken}</span>
+      </span>;
+    },
   });
 
   let columns: Column[];
@@ -76,7 +90,7 @@ export function SetTable({ block, fields }: { block: PublicBlock; fields: FieldI
       weighted
         ? { head: "Added kg", className: styles.cValue, cell: ({ measures }) => (measures.load ?? 0) > 0 ? <>+<Num value={measures.load!} /></> : <span className="light">BW</span> }
         : { head: null, className: styles.cValue, cell: () => null },
-      reps((set) => weighted && set.measures.reps !== null), rpe,
+      reps((set) => weighted && (set.measures.reps !== null || (unilateral && (set.measures.repsRight ?? null) !== null))), rpe,
     ];
   } else {
     columns = [

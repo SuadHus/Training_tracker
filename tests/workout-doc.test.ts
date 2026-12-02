@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   WorkoutInputError, collapseSets, exerciseMatches, exerciseMeta, formatDistance, formatDuration, formatSpan,
   formatTotal, isDay, isoWeek,
-  noMeasures, parseWorkoutDraft, platesPerSide, setNotation, summarizeSets, topSet, weekStart,
+  noActual, noMeasures, parseWorkoutDraft, platesPerSide, repsNotation, setNotation, setTotalReps, summarizeSets, topSet, weekStart,
   type FieldInfo, type Measures,
 } from "../src/lib/workout-doc";
 
@@ -64,7 +64,7 @@ test("custom values for unknown fields and for fields scoped to another exercise
 test("a template keeps targets and strips actuals, custom values and logging", () => {
   const parsed = parseWorkoutDraft(draft({ day: "2026-01-01" }, { custom: { [tempo.id]: "x" } }), context("template"));
   assert.equal(parsed.day, null);
-  assert.deepEqual(firstSet(parsed).actual, noMeasures);
+  assert.deepEqual(firstSet(parsed).actual, noActual);
   assert.deepEqual(firstSet(parsed).custom, {});
   assert.equal(firstSet(parsed).loggedAt, null);
   assert.equal(firstSet(parsed).target.load, 100);
@@ -227,4 +227,67 @@ test("only real ISO calendar days are accepted", () => {
   assert.equal(isDay("2026-1-02"), false);
   assert.equal(isDay("0000-01-01"), false);
   assert.equal(isDay(20260101), false);
+});
+
+test("unilateral sets format left and right reps, count both sides in volume and collapse by both sides", () => {
+  assert.equal(setTotalReps(measures({ reps: 10, repsRight: 8 }), true), 18);
+  assert.equal(setTotalReps(measures({ reps: 10, repsRight: 10 }), true), 20);
+  assert.equal(setTotalReps(measures({ reps: 10, repsRight: null }), true), 20);
+  assert.equal(setTotalReps(measures({ reps: 10, repsRight: 0 }), true), 10);
+  assert.equal(setTotalReps(measures({ reps: null, repsRight: 8 }), true), 8);
+  assert.equal(setTotalReps(measures({ reps: 10, repsRight: 8 }), false), 10);
+
+  assert.equal(repsNotation(measures({ reps: 10, repsRight: 8 }), true), "10/8");
+  assert.equal(repsNotation(measures({ reps: 10, repsRight: null }), true), "10/10");
+  assert.equal(repsNotation(measures({ reps: null, repsRight: 8 }), true), "–/8");
+  assert.equal(setNotation(measures({ load: 20, reps: 10, repsRight: 8 }), "weight_reps", true), "20 × 10/8");
+  assert.equal(setNotation(measures({ load: 20, reps: 10, repsRight: 10 }), "weight_reps", true), "20 × 10/10");
+  assert.equal(setNotation(measures({ load: 20, reps: 10, repsRight: null }), "weight_reps", true), "20 × 10/10");
+  assert.equal(setNotation(measures({ load: 10, reps: 8, repsRight: 6 }), "bodyweight_reps", true), "+10 × 8/6");
+  assert.equal(setNotation(measures({ load: null, reps: 10, repsRight: 8 }), "weight_reps", true), "× 10/8");
+
+  const sets = [
+    { warmup: true, actual: measures({ load: 12, reps: 8, repsRight: 8 }), loggedAt: "t", unilateral: true },
+    { warmup: false, actual: measures({ load: 20, reps: 10, repsRight: 8, rpe: 8 }), loggedAt: "t", unilateral: true },
+    { warmup: false, actual: measures({ load: 20, reps: 10, repsRight: null, rpe: 9 }), loggedAt: "t", unilateral: true },
+    { warmup: false, actual: measures({ load: 100, reps: 5, repsRight: null, rpe: 7 }), loggedAt: "t", unilateral: false },
+  ];
+  // 20 * (10 + 8) + 20 * (10 * 2) + 100 * 5 = 360 + 400 + 500 = 1260
+  assert.deepEqual(summarizeSets(sets), { workSets: 3, volume: 1260, averageRpe: 8 });
+
+  const runs = collapseSets([
+    { warmup: false, measures: measures({ load: 20, reps: 10, repsRight: 10 }) },
+    { warmup: false, measures: measures({ load: 20, reps: 10, repsRight: null }) },
+    { warmup: false, measures: measures({ load: 20, reps: 10, repsRight: 8 }) },
+    { warmup: false, measures: measures({ load: 20, reps: 10, repsRight: 8 }) },
+  ], true);
+  assert.deepEqual(runs.map((run) => [run.measures.reps, run.measures.repsRight ?? null, run.count]), [
+    [10, 10, 2],
+    [10, 8, 2],
+  ]);
+
+  const uniSets = [
+    { warmup: false, actual: measures({ load: 20, reps: 10, repsRight: 8 }), loggedAt: "t" },
+    { warmup: false, actual: measures({ load: 20, reps: 10, repsRight: 10 }), loggedAt: "t" },
+    { warmup: false, actual: measures({ load: 25, reps: null, repsRight: 6 }), loggedAt: "t" },
+  ];
+  assert.equal(topSet(uniSets, true), uniSets[2]);
+  assert.equal(topSet(uniSets.slice(0, 2), true), uniSets[1]);
+});
+
+test("parseWorkoutDraft validates right reps and accepts right-only logged sets", () => {
+  const parsed = parseWorkoutDraft(draft({}, { actual: { reps: 10, repsRight: 8, load: 20 } }), context());
+  assert.equal(firstSet(parsed).actual.reps, 10);
+  assert.equal(firstSet(parsed).actual.repsRight, 8);
+
+  const rightOnly = parseWorkoutDraft(draft({}, { actual: { repsRight: 6, load: 20 } }), context());
+  assert.equal(firstSet(rightOnly).actual.reps, null);
+  assert.equal(firstSet(rightOnly).actual.repsRight, 6);
+
+  assert.throws(() => parseWorkoutDraft(draft({}, { actual: { reps: 10, repsRight: -1 } }), context()), WorkoutInputError);
+  assert.throws(() => parseWorkoutDraft(draft({}, { actual: { reps: 10, repsRight: 8.5 } }), context()), WorkoutInputError);
+
+  assert.equal(exerciseMeta({ equipment: "dumbbell", primaryMuscle: "Quads", unilateral: true }), "Dumbbell, Quads, Unilateral");
+  const split = { name: "Bulgarian split squat", equipment: "dumbbell" as const, primaryMuscle: "Quads", secondaryMuscles: [], unilateral: true };
+  assert.equal(exerciseMatches(split, "uni"), true);
 });

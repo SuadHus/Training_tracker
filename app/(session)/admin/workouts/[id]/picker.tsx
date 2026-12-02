@@ -111,8 +111,10 @@ function CreateForm({ name, onCreated, onCancel }: { name: string; onCreated: (e
   const [tracking, setTracking] = useState<Tracking>("weight_reps");
   const [equipment, setEquipment] = useState<Equipment>("barbell");
   const [muscle, setMuscle] = useState("");
+  const [unilateral, setUnilateral] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const hasReps = tracking === "weight_reps" || tracking === "bodyweight_reps";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -120,7 +122,9 @@ function CreateForm({ name, onCreated, onCancel }: { name: string; onCreated: (e
     setBusy(true);
     setError(null);
     try {
-      const result = await quickAddExerciseAction({ name, tracking, equipment, primaryMuscle: muscle.trim() });
+      const result = await quickAddExerciseAction({
+        name, tracking, equipment, primaryMuscle: muscle.trim(), unilateral: hasReps && unilateral,
+      });
       if (!result.ok) {
         setError(result.message);
         setBusy(false);
@@ -148,6 +152,15 @@ function CreateForm({ name, onCreated, onCancel }: { name: string; onCreated: (e
           ))}
         </div>
       </fieldset>
+      {hasReps && (
+        <div>
+          <label className="check">
+            <input type="checkbox" checked={unilateral} onChange={(event) => setUnilateral(event.target.checked)} />
+            Unilateral
+          </label>
+          <p className="hint">One side at a time: records left and right reps and counts both sides in volume.</p>
+        </div>
+      )}
       <div className="form-pair">
         <div>
           <label className="label" htmlFor="c-equipment">Equipment</label>

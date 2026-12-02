@@ -160,7 +160,7 @@ export default async function Home() {
                   <tr key={lift.exerciseId}>
                     <th scope="row"><Link href={`/training/${lift.workoutId}`} className={styles.tap}>{lift.name}</Link></th>
                     <td>
-                      <Notation measures={{ reps: lift.reps, load: lift.load, rpe: null, duration: null, distance: null }} />
+                      <Notation measures={{ reps: lift.reps, repsRight: lift.repsRight, load: lift.load, rpe: null, duration: null, distance: null }} unilateral={lift.unilateral} />
                       <span className={styles.sub}>{dayLabel(lift.day)}</span>
                       {bar && <span className={styles.barInSet} aria-hidden="true">{bar}</span>}
                     </td>

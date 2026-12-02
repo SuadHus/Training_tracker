@@ -19,7 +19,7 @@ export type BlockSummary = {
 };
 
 /** One exercise of a session in the week view: what was planned, and what was done once it is logged. */
-export type BlockLine = { exercise: string; tracking: Tracking; planned: SheetRow[]; done: SheetRow[] };
+export type BlockLine = { exercise: string; tracking: Tracking; unilateral: boolean; planned: SheetRow[]; done: SheetRow[] };
 export type BlockSession = {
   id: string; title: string; day: string; status: "planned" | "completed";
   setCount: number; loggedCount: number; lines: BlockLine[];
@@ -51,12 +51,16 @@ export function weekOfBlock(block: Pick<BlockSummary, "startDay" | "weeks">, day
   return days >= 0 && week <= block.weeks ? week : null;
 }
 
-function runs(sets: Array<Omit<SheetRow, "count">>): SheetRow[] {
+function runs(sets: Array<Omit<SheetRow, "count">>, unilateral = false): SheetRow[] {
   const found: SheetRow[] = [];
+  const rightOf = (set: Omit<SheetRow, "count">) => {
+    const right = set.repsRight ?? null;
+    return unilateral && set.reps !== null && right === null ? set.reps : right;
+  };
   for (const set of sets) {
     const last = found.at(-1);
-    if (last && last.reps === set.reps && last.repsMax === set.repsMax && last.load === set.load &&
-      last.rpe === set.rpe && last.duration === set.duration) last.count += 1;
+    if (last && last.reps === set.reps && rightOf(last) === rightOf(set) && last.repsMax === set.repsMax &&
+      last.load === set.load && last.rpe === set.rpe && last.duration === set.duration) last.count += 1;
     else found.push({ ...set, count: 1 });
   }
   return found;
@@ -72,14 +76,15 @@ export async function loadBlock(id: string): Promise<BlockView | null> {
         WHERE block_id = $1 AND status <> 'template' ORDER BY block_week, local_day, created_at, id`, [id],
     ),
     query<{
-      workout_id: string; block_id: string; name: string; tracking: Tracking; logged: boolean;
+      workout_id: string; block_id: string; name: string; tracking: Tracking; unilateral: boolean; logged: boolean;
       t_reps: number | null; t_reps_max: number | null; t_load: number | null; t_rpe: number | null; t_duration: number | null;
-      a_reps: number | null; a_load: number | null; a_rpe: number | null; a_duration: number | null;
+      a_reps: number | null; a_reps_right: number | null; a_load: number | null; a_rpe: number | null; a_duration: number | null;
     }>(
-      `SELECT s.workout_id, s.workout_exercise_id AS block_id, e.name, e.tracking, (s.logged_at IS NOT NULL) AS logged,
+      `SELECT s.workout_id, s.workout_exercise_id AS block_id, e.name, e.tracking, e.unilateral, (s.logged_at IS NOT NULL) AS logged,
           s.target_reps AS t_reps, s.target_reps_max AS t_reps_max, s.target_load_kg::float8 AS t_load,
           s.target_rpe::float8 AS t_rpe, s.target_duration_seconds::float8 AS t_duration,
-          s.reps AS a_reps, s.load_kg::float8 AS a_load, s.rpe::float8 AS a_rpe, s.duration_seconds::float8 AS a_duration
+          s.reps AS a_reps, s.reps_right AS a_reps_right, s.load_kg::float8 AS a_load, s.rpe::float8 AS a_rpe,
+          s.duration_seconds::float8 AS a_duration
         FROM workout_sets s JOIN workouts w ON w.id = s.workout_id AND w.block_id = $1
         JOIN workout_exercises b ON b.id = s.workout_exercise_id JOIN exercises e ON e.id = s.exercise_id
         ORDER BY s.workout_id, b.position, s.position, s.id`, [id],
@@ -91,10 +96,18 @@ export async function loadBlock(id: string): Promise<BlockView | null> {
   for (const set of sets) {
     const blocks = linesOf.get(set.workout_id) ?? new Map();
     linesOf.set(set.workout_id, blocks);
-    const entry = blocks.get(set.block_id) ?? { line: { exercise: set.name, tracking: set.tracking, planned: [], done: [] }, planned: [], done: [] };
+    const entry = blocks.get(set.block_id) ?? {
+      line: { exercise: set.name, tracking: set.tracking, unilateral: set.unilateral, planned: [], done: [] }, planned: [], done: [],
+    };
     blocks.set(set.block_id, entry);
     entry.planned.push({ reps: set.t_reps, repsMax: set.t_reps_max, load: set.t_load, rpe: set.t_rpe, duration: set.t_duration });
-    if (set.logged) entry.done.push({ reps: set.a_reps, repsMax: null, load: set.a_load, rpe: set.a_rpe, duration: set.a_duration });
+    if (set.logged) {
+      entry.done.push({
+        reps: set.a_reps,
+        ...(set.a_reps_right !== null ? { repsRight: set.a_reps_right } : {}),
+        repsMax: null, load: set.a_load, rpe: set.a_rpe, duration: set.a_duration,
+      });
+    }
     const count = counts.get(set.workout_id) ?? { sets: 0, logged: 0 };
     count.sets += 1;
     if (set.logged) count.logged += 1;
@@ -109,7 +122,9 @@ export async function loadBlock(id: string): Promise<BlockView | null> {
     week.sessions.push({
       id: session.id, title: session.title, day: session.day, status: session.status,
       setCount: counts.get(session.id)?.sets ?? 0, loggedCount: counts.get(session.id)?.logged ?? 0,
-      lines: [...(linesOf.get(session.id)?.values() ?? [])].map(({ line, planned, done }) => ({ ...line, planned: runs(planned), done: runs(done) })),
+      lines: [...(linesOf.get(session.id)?.values() ?? [])].map(({ line, planned, done }) => ({
+        ...line, planned: runs(planned, line.unilateral), done: runs(done, line.unilateral),
+      })),
     });
   }
   return { ...summaryFrom(block), weekList };

@@ -82,10 +82,10 @@ function take(words: string[], phrase: readonly string[]): boolean {
 
 /**
  * Which of the six lifts an exercise is, or null when it is none of them or the
- * name leaves any doubt. Only barbell exercises are lifts.
+ * name leaves any doubt. Only bilateral barbell exercises are lifts.
  */
-export function liftKind(exercise: { name: string; equipment: Equipment }): LiftKind | null {
-  if (exercise.equipment !== "barbell" || fractional.test(exercise.name)) return null;
+export function liftKind(exercise: { name: string; equipment: Equipment; unilateral?: boolean }): LiftKind | null {
+  if (exercise.equipment !== "barbell" || exercise.unilateral || fractional.test(exercise.name)) return null;
   const words = exercise.name.toLowerCase().replace(/\bt\s*&\s*g\b/g, "tng")
     .split(/[^a-z0-9]+/).filter(Boolean).flatMap((word) => shorthand[word] ?? [word]);
 
@@ -111,7 +111,7 @@ export function liftKind(exercise: { name: string; equipment: Equipment }): Lift
 export const MAX_DRAWN_REPS = 30;
 
 type LiftBlock = {
-  exercise: { name: string; equipment: Equipment; barKg: number | null };
+  exercise: { name: string; equipment: Equipment; barKg: number | null; unilateral?: boolean };
   /** The heaviest working set of the block. */
   top: Measures | null;
 };

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  emptySet, limits, noMeasures, type BlockDoc, type ExerciseInfo, type Measures, type SetDoc, type SetTarget, type WorkoutDoc,
+  emptySet, limits, noActual, noMeasures, type BlockDoc, type ExerciseInfo, type SetActual, type SetDoc, type SetTarget, type WorkoutDoc,
 } from "../src/lib/workout-doc";
 import {
   draftOf, editWorkout, placeholderFor, previousFor, restFor, sameDraft, starterSets, type ExerciseHistory,
 } from "../src/lib/workout-edit";
 
-const m = (overrides: Partial<Measures>): Measures => ({ ...noMeasures, ...overrides });
+const m = (overrides: Partial<SetActual>): SetActual => ({ ...noActual, ...overrides });
 
 function set(id: string, overrides: Omit<Partial<SetDoc>, "target"> & { target?: Partial<SetTarget> } = {}): SetDoc {
   const { target, ...rest } = overrides;
@@ -30,7 +30,7 @@ const base = () => workout([
 
 const exercise = (overrides: Partial<ExerciseInfo> = {}): ExerciseInfo => ({
   id: "ex1", name: "Squat", tracking: "weight_reps", equipment: "barbell", barKg: null, restSeconds: null,
-  primaryMuscle: "Quads", secondaryMuscles: [], notes: "", archived: false, ...overrides,
+  primaryMuscle: "Quads", secondaryMuscles: [], notes: "", archived: false, unilateral: false, ...overrides,
 });
 
 test("renaming, redating and noting change the document and nothing else", () => {
@@ -79,7 +79,7 @@ test("replacing the exercise unlogs a set whose only result was a custom value",
 });
 
 test("replacing with an exercise that records something else clears the numbers and the ticks", () => {
-  const done = set("a1", { target: { ...m({ reps: 5, load: 140 }), repsMax: null }, actual: m({ reps: 5, load: 140 }), loggedAt: "2026-11-22T09:00:00.000Z" });
+  const done = set("a1", { target: { reps: 5, load: 140 }, actual: m({ reps: 5, load: 140 }), loggedAt: "2026-11-22T09:00:00.000Z" });
   const warm = set("a2", { warmup: true, actual: m({ reps: 3 }) });
   const next = editWorkout(workout([block("a", [done, warm])]), { type: "replaceExercise", blockId: "a", exerciseId: "ex9", clear: true });
   assert.equal(next.blocks[0].exerciseId, "ex9");
@@ -110,7 +110,7 @@ test("a working set is appended with the target of the last working set", () => 
   assert.equal(added.id, "n");
   assert.equal(added.warmup, false);
   assert.equal(added.target.load, 100);
-  assert.deepEqual(added.actual, noMeasures);
+  assert.deepEqual(added.actual, noActual);
   assert.deepEqual(added.custom, {});
   assert.equal(added.loggedAt, null);
   assert.notEqual(added.target, next.blocks[0].sets[1].target);
@@ -285,7 +285,7 @@ test("starter sets copy the shape of last time without numbers", () => {
   const sets = starterSets(exercise(), history, false);
   assert.deepEqual(sets.map((s) => s.warmup), [true, true, false, false]);
   for (const s of sets) {
-    assert.deepEqual(s.actual, noMeasures);
+    assert.deepEqual(s.actual, noActual);
     assert.equal(s.target.load, null);
     assert.equal(s.loggedAt, null);
   }
@@ -308,4 +308,48 @@ test("rest falls back from the block to the exercise to the default", () => {
   assert.equal(restFor(plain, exercise()), 150);
   assert.equal(restFor(plain, undefined), 150);
   assert.equal(restFor({ ...plain, restSeconds: 0 }, exercise({ restSeconds: 90 })), 0);
+});
+
+test("unilateral placeholders mirror sides sensibly and logSet records both sides", () => {
+  const uniHistory: ExerciseHistory = {
+    day: "2026-11-15", workoutId: "old",
+    sets: [{ warmup: false, measures: m({ load: 20, reps: 10, repsRight: 8 }) }],
+  };
+  // With a target of 10 per side, both L and R suggest 10.
+  const planned = block("a", [set("s0", { target: { load: 20, reps: 10 } })]);
+  assert.deepEqual(placeholderFor(planned, 0, uniHistory, true), m({ load: 20, reps: 10, repsRight: 10 }));
+
+  // Typing 12 in L mirrors 12 into R's placeholder so beating the plan equally stays two actions.
+  const typedLeft = block("a", [set("s0", { target: { load: 20, reps: 10 }, actual: m({ reps: 12 }) })]);
+  assert.equal(placeholderFor(typedLeft, 0, uniHistory, true).repsRight, 12);
+
+  // Typing 8 in R keeps L's target placeholder of 10 so missing reps on the right logs 10/8.
+  const typedRight = block("a", [set("s0", { target: { load: 20, reps: 10 }, actual: m({ repsRight: 8 }) })]);
+  assert.equal(placeholderFor(typedRight, 0, uniHistory, true).reps, 10);
+
+  // With no target, previous asymmetric reps (10/8) carry into L and R.
+  const noTarget = block("a", [set("s0")]);
+  assert.deepEqual(placeholderFor(noTarget, 0, uniHistory, true), m({ load: 20, reps: 10, repsRight: 8 }));
+
+  // With no target and no history, typing R alone mirrors R into L.
+  const freshRight = block("a", [set("s0", { actual: m({ repsRight: 9 }) })]);
+  assert.equal(placeholderFor(freshRight, 0, undefined, true).reps, 9);
+
+  // Logging uses both fallbacks; clearing L while R remains keeps the set logged; clearing both unlogs it.
+  const doc = workout([typedRight]);
+  const loggedDoc = editWorkout(doc, {
+    type: "logSet", blockId: "a", setId: "s0", at: "2026-11-22T09:00:00Z", fallback: placeholderFor(typedRight, 0, uniHistory, true),
+  });
+  assert.deepEqual(loggedDoc.blocks[0].sets[0].actual, m({ load: 20, reps: 10, repsRight: 8 }));
+  assert.equal(loggedDoc.blocks[0].sets[0].loggedAt, "2026-11-22T09:00:00Z");
+
+  const clearedLeft = editWorkout(loggedDoc, { type: "editActual", blockId: "a", setId: "s0", patch: { reps: null } });
+  assert.equal(clearedLeft.blocks[0].sets[0].loggedAt, "2026-11-22T09:00:00Z");
+  const clearedBoth = editWorkout(clearedLeft, { type: "editActual", blockId: "a", setId: "s0", patch: { repsRight: null } });
+  assert.equal(clearedBoth.blocks[0].sets[0].loggedAt, null);
+
+  // Replacing a unilateral exercise with a bilateral one clears repsRight.
+  const swapped = editWorkout(loggedDoc, { type: "replaceExercise", blockId: "a", exerciseId: "ex2", clearRight: true });
+  assert.equal(swapped.blocks[0].sets[0].actual.reps, 10);
+  assert.equal(swapped.blocks[0].sets[0].actual.repsRight, null);
 });

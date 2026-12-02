@@ -74,19 +74,27 @@ export function ExerciseLibrary({ exercises }: { exercises: ExerciseUsage[] }) {
                   {exercise.best && (
                     <span className={styles.phoneBest}>
                       <b className="num">{Math.round(exercise.best.estimate)} kg est. 1RM</b>
-                      <Notation measures={{ reps: exercise.best.reps, load: exercise.best.load, rpe: null, duration: null, distance: null }} tracking={exercise.tracking} />
+                      <Notation
+                        measures={{ reps: exercise.best.reps, repsRight: exercise.best.repsRight, load: exercise.best.load, rpe: null, duration: null, distance: null }}
+                        tracking={exercise.tracking}
+                        unilateral={exercise.unilateral}
+                      />
                     </span>
                   )}
                 </th>
                 <td>{equipmentLabels[exercise.equipment]}</td>
-                <td>{trackingLabels[exercise.tracking]}</td>
+                <td>{trackingLabels[exercise.tracking]}{exercise.unilateral && ", unilateral"}</td>
                 <td>{exercise.primaryMuscle}</td>
                 <td className="r num">{exercise.sessions}</td>
                 <td className="nowrap">{exercise.lastDay ? dateLabel(exercise.lastDay, thisYear) : <span className="light">None</span>}</td>
                 <td className={styles.best}>
                   {exercise.best ? <>
                     <b className="num">{Math.round(exercise.best.estimate)} kg</b>
-                    <Notation measures={{ reps: exercise.best.reps, load: exercise.best.load, rpe: null, duration: null, distance: null }} tracking={exercise.tracking} />
+                    <Notation
+                      measures={{ reps: exercise.best.reps, repsRight: exercise.best.repsRight, load: exercise.best.load, rpe: null, duration: null, distance: null }}
+                      tracking={exercise.tracking}
+                      unilateral={exercise.unilateral}
+                    />
                   </> : <span className="light">None</span>}
                 </td>
               </tr>
@@ -108,12 +116,14 @@ function ExerciseSheet({ exercise, open, onClose }: { exercise: ExerciseUsage | 
   const [name, setName] = useState(exercise?.name ?? "");
   const [equipment, setEquipment] = useState<Equipment>(exercise?.equipment ?? "barbell");
   const [tracking, setTracking] = useState<Tracking>(exercise?.tracking ?? "weight_reps");
+  const [unilateral, setUnilateral] = useState(exercise?.unilateral ?? false);
   const [message, setMessage] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const formId = useId();
+  const hasReps = tracking === "weight_reps" || tracking === "bodyweight_reps";
 
   // The home page draws six lifts in motion and knows them by name; say so while the name is typed.
-  const drawn = liftKind({ name, equipment });
+  const drawn = liftKind({ name, equipment, unilateral: hasReps && unilateral });
 
   const done = () => { onClose(); router.refresh(); };
 
@@ -126,15 +136,16 @@ function ExerciseSheet({ exercise, open, onClose }: { exercise: ExerciseUsage | 
     start(async () => {
       try {
         const result = await saveExerciseAction({
-        id: exercise?.id,
-        name: text("name"),
-        tracking,
-        equipment,
-        barKg: equipment === "barbell" ? number("barKg") : null,
-        restSeconds: number("restSeconds"),
-        primaryMuscle: text("primaryMuscle"),
-        secondaryMuscles: text("secondaryMuscles").split(",").map((muscle) => muscle.trim()).filter(Boolean),
-        notes: text("notes"),
+          id: exercise?.id,
+          name: text("name"),
+          tracking,
+          equipment,
+          barKg: equipment === "barbell" ? number("barKg") : null,
+          restSeconds: number("restSeconds"),
+          primaryMuscle: text("primaryMuscle"),
+          secondaryMuscles: text("secondaryMuscles").split(",").map((muscle) => muscle.trim()).filter(Boolean),
+          notes: text("notes"),
+          unilateral: hasReps && unilateral,
         });
         if (result.ok) done(); else setMessage(result.message);
       } catch {
@@ -209,6 +220,15 @@ function ExerciseSheet({ exercise, open, onClose }: { exercise: ExerciseUsage | 
             ))}
           </div>
         </fieldset>
+        {hasReps && (
+          <div>
+            <label className="check">
+              <input type="checkbox" checked={unilateral} onChange={(event) => setUnilateral(event.target.checked)} />
+              Unilateral
+            </label>
+            <p className={`hint ${styles.fieldHint}`}>One side at a time: records left and right reps and counts both sides in volume.</p>
+          </div>
+        )}
         <div className="form-pair">
           <div>
             <label className="label" htmlFor={`${formId}-equipment`}>Equipment</label>

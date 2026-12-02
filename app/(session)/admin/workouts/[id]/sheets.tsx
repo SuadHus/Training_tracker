@@ -215,7 +215,7 @@ function RestForm({ block, fallback, dispatch, onClose }: { block: BlockDoc; fal
 }
 
 export function TargetSheet({ open, onClose, block, set, exercise, dispatch }: Pair & { block: BlockDoc | undefined; set: SetDoc | undefined; exercise: ExerciseInfo | undefined; dispatch: Dispatch }) {
-  const specs = fieldSpecs(exercise?.tracking ?? "weight_reps", true);
+  const specs = fieldSpecs(exercise?.tracking ?? "weight_reps", true, exercise?.unilateral);
   return (
     <Sheet open={open} title="Edit target" onClose={onClose}>
       {block && set && (
@@ -282,17 +282,17 @@ export function ExtraFieldsSheet({ open, onClose, block, set, fields, dispatch }
   );
 }
 
-export function FinishSheet({ open, onClose, doc, status, dispatch, flush }: Pair & {
-  doc: WorkoutDoc; status: SyncStatus; dispatch: Dispatch; flush: () => Promise<boolean>;
+export function FinishSheet({ open, onClose, doc, exercises, status, dispatch, flush }: Pair & {
+  doc: WorkoutDoc; exercises: ExerciseInfo[]; status: SyncStatus; dispatch: Dispatch; flush: () => Promise<boolean>;
 }) {
   return (
     <Sheet open={open} title="Finish session" onClose={onClose}>
-      <FinishForm doc={doc} status={status} dispatch={dispatch} flush={flush} onClose={onClose} />
+      <FinishForm doc={doc} exercises={exercises} status={status} dispatch={dispatch} flush={flush} onClose={onClose} />
     </Sheet>
   );
 }
 
-function FinishForm({ doc, status, dispatch, flush, onClose }: { doc: WorkoutDoc; status: SyncStatus; dispatch: Dispatch; flush: () => Promise<boolean>; onClose: () => void }) {
+function FinishForm({ doc, exercises, status, dispatch, flush, onClose }: { doc: WorkoutDoc; exercises: ExerciseInfo[]; status: SyncStatus; dispatch: Dispatch; flush: () => Promise<boolean>; onClose: () => void }) {
   const router = useRouter();
   const [notes, setNotes] = useState(doc.notes);
   const [error, setError] = useState<string | null>(null);
@@ -309,7 +309,10 @@ function FinishForm({ doc, status, dispatch, flush, onClose }: { doc: WorkoutDoc
   const sets = allSets(doc);
   const done = sets.filter(isLogged);
   const skipped = sets.length - done.length;
-  const summary = summarizeSets(sets);
+  const unilateralIds = new Set(exercises.filter((exercise) => exercise.unilateral).map((exercise) => exercise.id));
+  const summary = summarizeSets(doc.blocks.flatMap((block) =>
+    block.sets.map((set) => ({ ...set, unilateral: unilateralIds.has(block.exerciseId) })),
+  ));
   // The time the public pages show when the field is left empty: first to last logged set, as they measure it.
   const stamps = done.map((set) => set.loggedAt!).sort();
   const first = doc.startedAt ?? stamps[0] ?? null;

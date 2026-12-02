@@ -100,7 +100,7 @@ test("a block is built from templates on the days of its week, heavier each week
   assert.deepEqual(squatLine(1).planned.map((row) => [row.load, row.reps, row.count]), [[100, 5, 2], [110, 3, 1]]);
   assert.deepEqual(squatLine(3).planned.map((row) => [row.load, row.reps, row.count]), [[105, 5, 2], [115, 3, 1]]);
   assert.deepEqual(block.weekList[2].sessions[0].lines[1], {
-    exercise: "Plank", tracking: "duration", planned: [{ count: 1, reps: null, repsMax: null, load: null, rpe: null, duration: 60 }], done: [],
+    exercise: "Plank", tracking: "duration", unilateral: false, planned: [{ count: 1, reps: null, repsMax: null, load: null, rpe: null, duration: 60 }], done: [],
   });
   assert.deepEqual(block.weekList[2].sessions[1].lines[0].planned.map((row) => [row.load, row.reps, row.repsMax]), [[10, 6, 8], [null, 8, null]]);
 

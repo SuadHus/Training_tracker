@@ -60,3 +60,18 @@ test("a plan row reads and writes a rep range", () => {
   assert.equal(reps.codec.format(reps.read(source)), "8–12");
   assert.deepEqual(reps.write(reps.codec.parse("5")), { reps: 5, repsMax: null });
 });
+
+test("unilateral rep exercises expose separate L and R inputs when logging and per-side targets when planning", () => {
+  const logSpecs = fieldSpecs("weight_reps", false, true);
+  assert.deepEqual(logSpecs.map((spec) => [spec.key, spec.head]), [["load", "kg"], ["reps", "L"], ["repsRight", "R"]]);
+  const actual = { reps: 10, repsRight: 8, load: 20, rpe: null, duration: null, distance: null };
+  assert.equal(logSpecs[1].read(actual), 10);
+  assert.equal(logSpecs[2].read(actual), 8);
+  assert.deepEqual(logSpecs[2].write(logSpecs[2].codec.parse("9")), { repsRight: 9 });
+
+  const planSpecs = fieldSpecs("weight_reps", true, true);
+  assert.deepEqual(planSpecs.map((spec) => [spec.key, spec.head]), [["load", "kg"], ["reps", "Reps/side"]]);
+
+  const timedSpecs = fieldSpecs("duration", false, true);
+  assert.deepEqual(timedSpecs.map((spec) => spec.key), ["duration"]);
+});

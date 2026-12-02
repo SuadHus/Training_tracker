@@ -11,6 +11,7 @@ import {
 export type SheetRow = {
   count: number;
   reps: number | null;
+  repsRight?: number | null;
   repsMax: number | null;
   load: number | null;
   rpe: number | null;
@@ -283,7 +284,7 @@ export function suggestStart(workouts: readonly SheetWorkout[], today: string): 
   return addDays(today, (weekdayIndex(first) - weekdayIndex(today) + 7) % 7);
 }
 
-export type ExerciseGuess = { tracking: Tracking; equipment: Equipment; primaryMuscle: string };
+export type ExerciseGuess = { tracking: Tracking; equipment: Equipment; primaryMuscle: string; unilateral: boolean };
 
 const muscles: Array<[RegExp, string]> = [
   [/leg curl|\brdl\b|hamstring|good morning/, "Hamstrings"],
@@ -308,7 +309,8 @@ export function guessExercise(entry: SheetEntry): ExerciseGuess {
     /pull[ -]?ups?|chin[ -]?ups?|push[ -]?ups?|\bdips?\b|back extensions?|leg raises?|step[ -]?ups?|\bjumps?\b|sit[ -]?ups?|crunch/.test(name);
   const tracking: Tracking = timed ? "duration" : ownWeight ? "bodyweight_reps" : "weight_reps";
 
-  const oneSided = /\b(1|one|single)[ -]?leg\b|\buni\b|unilateral/.test(name);
+  const oneSided = /\b(1|one|single)[ -]?(leg|arm|hand)\b|\buni\b|unilateral|bulgarian|split squat|\blunges?\b|step[ -]?ups?/.test(name);
+  const unilateral = (tracking === "weight_reps" || tracking === "bodyweight_reps") && oneSided;
   let equipment: Equipment = "other";
   if (/dumb?bell|\bdb\b/.test(name)) equipment = "dumbbell";
   else if (/kettle|\bkb\b/.test(name)) equipment = "kettlebell";
@@ -318,7 +320,7 @@ export function guessExercise(entry: SheetEntry): ExerciseGuess {
   else if (!oneSided && /squat|\bssb\b|bench|deadlift|\brdl\b|overhead press|military|clean|snatch|jerk|good morning|hip thrust|barbell|\brows?\b/.test(name)) equipment = "barbell";
 
   const primaryMuscle = muscles.find(([pattern]) => pattern.test(name))?.[1] ?? (/\blat\b/.test(name) ? "Back" : "Full body");
-  return { tracking, equipment, primaryMuscle };
+  return { tracking, equipment, primaryMuscle, unilateral };
 }
 
 /** What a workout is called as a session of a block: its heading, or its first two exercises. */
@@ -333,16 +335,24 @@ export function suggestTitle(workout: SheetWorkout): string {
   return `${sessionName(workout)}, ${dateLabel(workout.day)}`.slice(0, limits.title);
 }
 
-/** One row in words: "100 × 2 × 2", "6–8 reps, RPE 10", "1:00", or "2 sets" when it gives no numbers. */
-export function rowLabel(row: SheetRow, tracking: Tracking): string {
+/** One row in words: "100 × 2 × 2", "20 × 10/8", "6–8 reps, RPE 10", "1:00", or "2 sets" when it gives no numbers. */
+export function rowLabel(row: SheetRow, tracking: Tracking, unilateral = false): string {
   const parts: string[] = [];
   const seconds = row.duration ?? (tracking === "duration" ? row.reps : null);
   if (seconds !== null) parts.push(formatDuration(seconds));
   else {
-    const reps = row.reps === null ? "" : row.repsMax !== null && row.repsMax > row.reps ? `${row.reps}–${row.repsMax}` : `${row.reps}`;
+    const right = row.repsRight ?? null;
+    const range = row.reps !== null && row.repsMax !== null && row.repsMax > row.reps;
+    let reps = "";
+    if (range) reps = unilateral ? `${row.reps}–${row.repsMax}/side` : `${row.reps}–${row.repsMax}`;
+    else if (unilateral && (row.reps !== null || right !== null)) {
+      reps = row.reps !== null && right === null ? `${row.reps}/${row.reps}` : `${row.reps ?? "–"}/${right ?? "–"}`;
+    } else if (row.reps !== null) {
+      reps = `${row.reps}`;
+    }
     const weight = row.load === null ? "" : `${tracking === "bodyweight_reps" ? "+" : ""}${formatNumber(row.load)}`;
     if (weight && reps) parts.push(`${weight} × ${reps}`);
-    else if (reps) parts.push(`${reps} reps`);
+    else if (reps) parts.push(range && unilateral ? `${row.reps}–${row.repsMax} reps/side` : `${reps} reps`);
     else if (weight) parts.push(`${weight} kg`);
   }
   if (!parts.length) parts.push(row.count === 1 ? "1 set" : `${row.count} sets`);

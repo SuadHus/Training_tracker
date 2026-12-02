@@ -65,12 +65,12 @@ test("two spellings of an exercise are the same exercise", () => {
 test("a new exercise gets a first reading from its name and its rows", () => {
   const read = (name: string, bodyweight = false, duration: number | null = null) =>
     guessExercise({ name, bodyweight, notes: [], rows: [{ count: 1, reps: 5, repsMax: null, load: null, rpe: null, duration }] });
-  assert.deepEqual(read("Close grip bench"), { tracking: "weight_reps", equipment: "barbell", primaryMuscle: "Chest" });
-  assert.deepEqual(read("Dumbell press"), { tracking: "weight_reps", equipment: "dumbbell", primaryMuscle: "Chest" });
-  assert.deepEqual(read("Step ups"), { tracking: "bodyweight_reps", equipment: "bodyweight", primaryMuscle: "Quads" });
-  assert.deepEqual(read("Side planks"), { tracking: "duration", equipment: "bodyweight", primaryMuscle: "Core" });
-  assert.deepEqual(read("1 Leg RDL"), { tracking: "weight_reps", equipment: "other", primaryMuscle: "Hamstrings" });
-  assert.deepEqual(read("Chest supported row"), { tracking: "weight_reps", equipment: "machine", primaryMuscle: "Back" });
+  assert.deepEqual(read("Close grip bench"), { tracking: "weight_reps", equipment: "barbell", primaryMuscle: "Chest", unilateral: false });
+  assert.deepEqual(read("Dumbell press"), { tracking: "weight_reps", equipment: "dumbbell", primaryMuscle: "Chest", unilateral: false });
+  assert.deepEqual(read("Step ups"), { tracking: "bodyweight_reps", equipment: "bodyweight", primaryMuscle: "Quads", unilateral: true });
+  assert.deepEqual(read("Side planks"), { tracking: "duration", equipment: "bodyweight", primaryMuscle: "Core", unilateral: false });
+  assert.deepEqual(read("1 Leg RDL"), { tracking: "weight_reps", equipment: "other", primaryMuscle: "Hamstrings", unilateral: true });
+  assert.deepEqual(read("Chest supported row"), { tracking: "weight_reps", equipment: "machine", primaryMuscle: "Back", unilateral: false });
   assert.equal(read("Farmer walk", false, 60).tracking, "duration");
   assert.equal(read("Something unheard of").primaryMuscle, "Full body");
 });

@@ -1,7 +1,7 @@
 // The editor's state transitions. Every function is pure: no clock, no randomness, no IO.
 import {
-  DEFAULT_REST_SECONDS, emptySet, hasResult, isLogged, limits, noMeasures,
-  type BlockDoc, type ExerciseInfo, type Measures, type SetDoc, type SetTarget, type WorkoutDoc, type WorkoutDraft,
+  DEFAULT_REST_SECONDS, emptySet, hasResult, isLogged, limits, noActual,
+  type BlockDoc, type ExerciseInfo, type Measures, type SetActual, type SetDoc, type SetTarget, type WorkoutDoc, type WorkoutDraft,
 } from "./workout-doc";
 
 export type HistorySet = { warmup: boolean; measures: Measures };
@@ -15,15 +15,15 @@ export type EditAction =
   | { type: "addBlock"; block: BlockDoc; at?: number }
   | { type: "removeBlock"; blockId: string }
   | { type: "moveBlock"; blockId: string; to: number }
-  /** `clear` when the new exercise records something else (time instead of weight and reps): the old numbers cannot carry over. */
-  | { type: "replaceExercise"; blockId: string; exerciseId: string; clear?: boolean }
+  /** `clear` when the new exercise records something else (time instead of weight and reps): the old numbers cannot carry over. `clearRight` when moving from unilateral to bilateral. */
+  | { type: "replaceExercise"; blockId: string; exerciseId: string; clear?: boolean; clearRight?: boolean }
   | { type: "setBlockNotes"; blockId: string; notes: string }
   | { type: "setBlockRest"; blockId: string; restSeconds: number | null }
   | { type: "addSet"; blockId: string; setId: string; warmup?: boolean }
   | { type: "removeSet"; blockId: string; setId: string }
   | { type: "setWarmup"; blockId: string; setId: string; warmup: boolean }
   | { type: "editTarget"; blockId: string; setId: string; patch: Partial<SetTarget> }
-  | { type: "editActual"; blockId: string; setId: string; patch: Partial<Measures> }
+  | { type: "editActual"; blockId: string; setId: string; patch: Partial<SetActual> }
   | { type: "editCustom"; blockId: string; setId: string; fieldId: string; value: string | number | null }
   | { type: "logSet"; blockId: string; setId: string; at: string; fallback: Measures }
   | { type: "unlogSet"; blockId: string; setId: string }
@@ -103,7 +103,12 @@ export function editWorkout(doc: WorkoutDoc, action: EditAction): WorkoutDoc {
         exerciseId: action.exerciseId,
         sets: block.sets.map((set) => {
           if (action.clear) return emptySet({ id: set.id, warmup: set.warmup });
-          return Object.keys(set.custom).length ? settled({ ...set, custom: {} }) : set;
+          let next = set;
+          if (action.clearRight && next.actual.repsRight !== null) {
+            next = { ...next, actual: { ...next.actual, repsRight: null } };
+          }
+          if (Object.keys(next.custom).length) next = { ...next, custom: {} };
+          return next === set ? set : settled(next);
         }),
       });
     case "setBlockNotes":
@@ -164,8 +169,9 @@ export function editWorkout(doc: WorkoutDoc, action: EditAction): WorkoutDoc {
       return updateSet(doc, action.blockId, action.setId, (set) => {
         if (isLogged(set)) return set;
         const { fallback } = action;
-        const actual: Measures = {
+        const actual: SetActual = {
           reps: set.actual.reps ?? fallback.reps,
+          repsRight: set.actual.repsRight ?? fallback.repsRight ?? null,
           load: set.actual.load ?? fallback.load,
           rpe: set.actual.rpe,
           duration: set.actual.duration ?? fallback.duration,
@@ -195,10 +201,12 @@ export function previousFor(history: ExerciseHistory | undefined, block: BlockDo
 }
 
 /** What the logger shows greyed in an unlogged set, and what logging it with no typing records. */
-export function placeholderFor(block: BlockDoc, index: number, history: ExerciseHistory | undefined): Measures {
+export function placeholderFor(
+  block: BlockDoc, index: number, history: ExerciseHistory | undefined, unilateral = false,
+): SetActual {
   const set = block.sets[index];
-  if (!set) return { ...noMeasures };
-  const previous = previousFor(history, block, index)?.measures ?? noMeasures;
+  if (!set) return { ...noActual };
+  const previous = previousFor(history, block, index)?.measures ?? noActual;
   let carried: number | null = null;
   for (let at = index - 1; at >= 0 && carried === null; at -= 1) {
     const earlier = block.sets[at];
@@ -206,8 +214,10 @@ export function placeholderFor(block: BlockDoc, index: number, history: Exercise
       carried = earlier.actual.load;
     }
   }
+  const prevRight = previous.repsRight ?? null;
   return {
-    reps: set.target.reps ?? previous.reps,
+    reps: set.target.reps ?? previous.reps ?? (unilateral ? set.actual.repsRight : null),
+    repsRight: unilateral ? (set.actual.reps ?? set.target.reps ?? prevRight ?? previous.reps) : null,
     load: carried ?? set.target.load ?? previous.load,
     rpe: null,
     duration: set.target.duration ?? previous.duration,

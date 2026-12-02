@@ -24,7 +24,7 @@ export default async function Import({ searchParams }: { searchParams: Promise<{
         </div>
       </div>
       <SheetImport
-        known={exercises.map(({ name, tracking }) => ({ name, tracking }))}
+        known={exercises.map(({ name, tracking, unilateral }) => ({ name, tracking, unilateral }))}
         startAs={as === "block" ? "block" : "templates"}
         today={today}
       />

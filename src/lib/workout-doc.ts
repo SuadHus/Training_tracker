@@ -48,11 +48,17 @@ export type ExerciseInfo = {
   secondaryMuscles: string[];
   notes: string;
   archived: boolean;
+  /** Performed one side at a time: records left and right reps per set and counts both sides in volume. */
+  unilateral: boolean;
 };
 
-/** "Barbell, Quads". Equipment that says nothing ("Other") is left out. */
-export function exerciseMeta(exercise: Pick<ExerciseInfo, "equipment" | "primaryMuscle">): string {
-  return [exercise.equipment === "other" ? "" : equipmentLabels[exercise.equipment], exercise.primaryMuscle].filter(Boolean).join(", ");
+/** "Barbell, Quads" or "Dumbbell, Quads, Unilateral". Equipment that says nothing ("Other") is left out. */
+export function exerciseMeta(exercise: Pick<ExerciseInfo, "equipment" | "primaryMuscle"> & { unilateral?: boolean }): string {
+  return [
+    exercise.equipment === "other" ? "" : equipmentLabels[exercise.equipment],
+    exercise.primaryMuscle,
+    exercise.unilateral ? "Unilateral" : "",
+  ].filter(Boolean).join(", ");
 }
 
 /**
@@ -60,11 +66,15 @@ export function exerciseMeta(exercise: Pick<ExerciseInfo, "equipment" | "primary
  * start a word of its muscles or equipment, so "chin" finds Chin-up and not "Machine".
  */
 export function exerciseMatches(
-  exercise: Pick<ExerciseInfo, "name" | "equipment" | "primaryMuscle" | "secondaryMuscles">, search: string,
+  exercise: Pick<ExerciseInfo, "name" | "equipment" | "primaryMuscle" | "secondaryMuscles"> & { unilateral?: boolean }, search: string,
 ): boolean {
   const name = exercise.name.toLowerCase();
-  const starts = [exercise.primaryMuscle, ...exercise.secondaryMuscles, equipmentLabels[exercise.equipment]]
-    .flatMap((text) => text.toLowerCase().split(/[\s-]+/));
+  const starts = [
+    exercise.primaryMuscle,
+    ...exercise.secondaryMuscles,
+    equipmentLabels[exercise.equipment],
+    ...(exercise.unilateral ? ["unilateral"] : []),
+  ].flatMap((text) => text.toLowerCase().split(/[\s-]+/));
   return search.toLowerCase().split(/\s+/).filter(Boolean)
     .every((word) => name.includes(word) || starts.some((start) => start.startsWith(word)));
 }
@@ -74,20 +84,25 @@ export type FieldInfo = { id: string; label: string; unit: string; kind: FieldKi
 /** What one set measures. Load is kilograms, duration seconds, distance metres. */
 export type Measures = {
   reps: number | null;
+  /** Right-side reps on a unilateral exercise; left-side reps sit in `reps`. Null on bilateral sets and targets. */
+  repsRight?: number | null;
   load: number | null;
   rpe: number | null;
   duration: number | null;
   distance: number | null;
 };
 
+/** Recorded values of a set: always carries `repsRight` (null when bilateral or unset). */
+export type SetActual = Omit<Measures, "repsRight"> & { repsRight: number | null };
+
 /** A target may give a rep range: reps is the lower bound, repsMax the upper. */
-export type SetTarget = Measures & { repsMax: number | null };
+export type SetTarget = Omit<Measures, "repsRight"> & { repsMax: number | null };
 
 export type SetDoc = {
   id: string;
   warmup: boolean;
   target: SetTarget;
-  actual: Measures;
+  actual: SetActual;
   custom: CustomValues;
   /** ISO timestamp of when the set was done. null means not done; values typed into an undone set are a draft. */
   loggedAt: string | null;
@@ -156,14 +171,15 @@ export function newId(): string {
   return globalThis.crypto.randomUUID();
 }
 
-export const noMeasures: Measures = { reps: null, load: null, rpe: null, duration: null, distance: null };
+export const noMeasures: Omit<Measures, "repsRight"> = { reps: null, load: null, rpe: null, duration: null, distance: null };
+export const noActual: SetActual = { ...noMeasures, repsRight: null };
 
 export function emptySet(overrides: Partial<SetDoc> = {}): SetDoc {
   return {
     id: newId(),
     warmup: false,
     target: { ...noMeasures, repsMax: null },
-    actual: { ...noMeasures },
+    actual: { ...noActual },
     custom: {},
     loggedAt: null,
     ...overrides,
@@ -176,8 +192,8 @@ export function isLogged(set: Pick<SetDoc, "loggedAt">): boolean {
 
 /** A set can only be marked done once it records something countable. Load or RPE alone say nothing. */
 export function hasResult(set: Pick<SetDoc, "actual" | "custom">): boolean {
-  return set.actual.reps !== null || set.actual.duration !== null || set.actual.distance !== null ||
-    Object.keys(set.custom).length > 0;
+  return set.actual.reps !== null || (set.actual.repsRight ?? null) !== null || set.actual.duration !== null ||
+    set.actual.distance !== null || Object.keys(set.custom).length > 0;
 }
 
 // Calendar days -------------------------------------------------------------
@@ -258,19 +274,46 @@ export function formatSpan(minutes: number): string {
 }
 
 /**
- * One set in a lifter's notation: "140 × 5", "× 8" for unloaded reps, "+10 × 6" for
- * added weight on a bodyweight exercise, "1:00" for time, "5.2 km in 31:30".
+ * The left and right reps of a unilateral set. When only `reps` is set (a set logged before
+ * the exercise was marked unilateral, or a per-side target), both sides share that number.
+ */
+export function unilateralSides(measures: Pick<Measures, "reps" | "repsRight">): { left: number | null; right: number | null } {
+  const left = measures.reps;
+  const right = measures.repsRight ?? null;
+  if (left !== null && right === null) return { left, right: left };
+  return { left, right };
+}
+
+/** Total reps performed in one set. A unilateral set counts both sides. */
+export function setTotalReps(measures: Pick<Measures, "reps" | "repsRight">, unilateral = false): number {
+  if (!unilateral) return measures.reps ?? 0;
+  const { left, right } = unilateralSides(measures);
+  return (left ?? 0) + (right ?? 0);
+}
+
+/** "5", or "10/8" / "10/10" for a unilateral set. Empty string when no reps were recorded. */
+export function repsNotation(measures: Pick<Measures, "reps" | "repsRight">, unilateral = false): string {
+  if (!unilateral) return measures.reps === null ? "" : `${measures.reps}`;
+  const { left, right } = unilateralSides(measures);
+  if (left === null && right === null) return "";
+  return `${left ?? "–"}/${right ?? "–"}`;
+}
+
+/**
+ * One set in a lifter's notation: "140 × 5", "20 × 10/8" for unilateral, "× 8" for unloaded
+ * reps, "+10 × 6" for added weight on a bodyweight exercise, "1:00" for time, "5.2 km in 31:30".
  * Returns an empty string when the measures say nothing.
  */
-export function setNotation(measures: Measures, tracking: Tracking = "weight_reps"): string {
-  const { reps, load, duration, distance } = measures;
+export function setNotation(measures: Measures, tracking: Tracking = "weight_reps", unilateral = false): string {
+  const { load, duration, distance } = measures;
+  const repsText = repsNotation(measures, unilateral);
   const parts: string[] = [];
   if (distance !== null) parts.push(duration !== null ? `${formatDistance(distance)} in ${formatDuration(duration)}` : formatDistance(distance));
   else if (duration !== null) parts.push(formatDuration(duration));
-  if (reps !== null) {
+  if (repsText) {
     const weight = load === null || (load === 0 && tracking === "bodyweight_reps") ? ""
       : `${tracking === "bodyweight_reps" ? "+" : ""}${formatNumber(load)} `;
-    parts.push(`${weight}× ${reps}`);
+    parts.push(`${weight}× ${repsText}`);
   } else if (load !== null && distance === null && duration === null) {
     parts.push(`${formatNumber(load)} kg`);
   } else if (load !== null && load > 0) {
@@ -331,12 +374,14 @@ export function nextSet(doc: Pick<WorkoutDoc, "blocks">): { block: BlockDoc; set
 export type WorkSummary = { workSets: number; volume: number; averageRpe: number | null };
 
 /** Totals over logged working sets. Warm-ups and undone sets never count. */
-export function summarizeSets(sets: readonly Pick<SetDoc, "warmup" | "actual" | "loggedAt">[]): WorkSummary {
+export function summarizeSets(
+  sets: readonly (Pick<SetDoc, "warmup" | "loggedAt"> & { actual: Measures; unilateral?: boolean })[],
+): WorkSummary {
   const work = sets.filter((set) => isLogged(set) && !set.warmup);
   const ratings = work.flatMap((set) => (set.actual.rpe === null ? [] : [set.actual.rpe]));
   return {
     workSets: work.length,
-    volume: work.reduce((total, set) => total + (set.actual.reps ?? 0) * (set.actual.load ?? 0), 0),
+    volume: work.reduce((total, set) => total + setTotalReps(set.actual, set.unilateral) * (set.actual.load ?? 0), 0),
     averageRpe: ratings.length ? ratings.reduce((total, rpe) => total + rpe, 0) / ratings.length : null,
   };
 }
@@ -348,11 +393,17 @@ export type SetRun = { measures: Measures; warmup: boolean; count: number };
  * with a count of three. RPE is ignored for the comparison and dropped from a run
  * that mixes ratings.
  */
-export function collapseSets(sets: readonly { measures: Measures; warmup: boolean }[]): SetRun[] {
+export function collapseSets(sets: readonly { measures: Measures; warmup: boolean }[], unilateral = false): SetRun[] {
   const runs: SetRun[] = [];
+  const sameReps = (a: Measures, b: Measures) => {
+    if (!unilateral) return a.reps === b.reps && (a.repsRight ?? null) === (b.repsRight ?? null);
+    const left = unilateralSides(a);
+    const right = unilateralSides(b);
+    return left.left === right.left && left.right === right.right;
+  };
   for (const { measures, warmup } of sets) {
     const last = runs.at(-1);
-    const same = last && last.warmup === warmup && last.measures.reps === measures.reps &&
+    const same = last && last.warmup === warmup && sameReps(last.measures, measures) &&
       last.measures.load === measures.load && last.measures.duration === measures.duration &&
       last.measures.distance === measures.distance;
     if (last && same) {
@@ -369,12 +420,17 @@ export function collapseSets(sets: readonly { measures: Measures; warmup: boolea
  * The heaviest logged working set of a block, ties broken by reps. This is the
  * set a session is remembered by, and the one drawn as a loaded bar.
  */
-export function topSet<T extends Pick<SetDoc, "warmup" | "actual" | "loggedAt">>(sets: readonly T[]): T | null {
+export function topSet<T extends Pick<SetDoc, "warmup" | "loggedAt"> & { actual: Measures }>(
+  sets: readonly T[], unilateral = false,
+): T | null {
   let best: T | null = null;
   for (const set of sets) {
-    if (!isLogged(set) || set.warmup || set.actual.load === null || set.actual.reps === null) continue;
+    const hasReps = set.actual.reps !== null || (unilateral && (set.actual.repsRight ?? null) !== null);
+    if (!isLogged(set) || set.warmup || set.actual.load === null || !hasReps) continue;
     if (!best || set.actual.load > best.actual.load! ||
-      (set.actual.load === best.actual.load && set.actual.reps > best.actual.reps!)) best = set;
+      (set.actual.load === best.actual.load && setTotalReps(set.actual, unilateral) > setTotalReps(best.actual, unilateral))) {
+      best = set;
+    }
   }
   return best;
 }
@@ -426,7 +482,7 @@ function amount(value: unknown, what: string, min: number, max: number, integer 
   return Math.round(value * 1000) / 1000;
 }
 
-function measures(value: unknown, what: string): Measures {
+function measures(value: unknown, what: string): Omit<Measures, "repsRight"> {
   const input = record(value, what);
   return {
     reps: amount(input.reps, `${what} reps`, 0, limits.reps, true),
@@ -434,6 +490,14 @@ function measures(value: unknown, what: string): Measures {
     rpe: amount(input.rpe, `${what} RPE`, 1, 10),
     duration: amount(input.duration, `${what} time`, 0, limits.durationSeconds),
     distance: amount(input.distance, `${what} distance`, 0, limits.distanceMeters),
+  };
+}
+
+function actualMeasures(value: unknown, what: string): SetActual {
+  const input = record(value, what);
+  return {
+    ...measures(input, what),
+    repsRight: amount(input.repsRight, `${what} right reps`, 0, limits.reps, true),
   };
 }
 
@@ -508,7 +572,7 @@ export function parseWorkoutDraft(input: unknown, context: Context): WorkoutDraf
         id: unique(set.id, what),
         warmup: set.warmup === true,
         target: { ...targetMeasures, repsMax },
-        actual: template ? { ...noMeasures } : measures(set.actual ?? {}, what),
+        actual: template ? { ...noActual } : actualMeasures(set.actual ?? {}, what),
         custom: template ? {} : customValues(set.custom, context.fields, exerciseId, what),
         loggedAt: null,
       };

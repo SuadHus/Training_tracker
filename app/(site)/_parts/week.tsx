@@ -67,7 +67,7 @@ export function HeaviestBar({ week }: { week: WeekSummary }) {
         <BarLoad load={block.top.load} barKg={bar} size="hero-tight" className={styles.heroTight} />
         <p className={styles.heaviest}>
           <span className="soft">{block.exercise.name}</span>{" "}
-          <Notation measures={{ ...block.top, rpe: null }} tracking={block.exercise.tracking} />,{" "}
+          <Notation measures={{ ...block.top, rpe: null }} tracking={block.exercise.tracking} unilateral={block.exercise.unilateral} />,{" "}
           {block.top.rpe !== null && <><span className="soft">RPE</span> <b><Num value={block.top.rpe} /></b>, </>}
           {dayLabel(session.day)}, <span className="soft">per side</span>{" "}
           <b>{perSide(block.top.load, bar)}</b>
@@ -115,7 +115,7 @@ function SessionRow({
                   {runs.map((run, at) => (
                     <Fragment key={at}>
                       {at > 0 && ", "}
-                      <Notation measures={run.measures} tracking={block.exercise.tracking} count={run.count} />
+                      <Notation measures={run.measures} tracking={block.exercise.tracking} count={run.count} unilateral={block.exercise.unilateral} />
                     </Fragment>
                   ))}
                 </span>
@@ -155,7 +155,7 @@ export function PlannedSessionRow({
                       <Fragment key={at}>
                         {at > 0 && ", "}
                         {hasValue(run) ? (
-                          <Notation measures={run} tracking={block.exercise.tracking} count={run.count} />
+                          <Notation measures={run} tracking={block.exercise.tracking} count={run.count} unilateral={block.exercise.unilateral} />
                         ) : (
                           <span className="notation">
                             <span className="reps num">{run.count}</span>

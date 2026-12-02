@@ -7,7 +7,7 @@ import { Notation } from "@/app/ui/notation";
 import { dayLabel } from "@/src/lib/day-format";
 import {
   STANDARD_BAR_KG, collapseSets, formatNumber, hasResult, isLogged, limits, setNotation,
-  type BlockDoc, type ExerciseInfo, type FieldInfo, type SetDoc, type SetTarget,
+  type BlockDoc, type ExerciseInfo, type FieldInfo, type SetActual, type SetDoc, type SetTarget,
 } from "@/src/lib/workout-doc";
 import {
   placeholderFor, previousFor, restFor, type EditAction, type ExerciseHistory, type HistorySet,
@@ -56,8 +56,9 @@ export const ExerciseBlock = memo(function ExerciseBlock(props: BlockProps) {
   const { index, count, block, exercise, history, mode, nextSetId, dispatch, open } = props;
   const name = exercise?.name ?? "Unknown exercise";
   const tracking = exercise?.tracking ?? "weight_reps";
+  const unilateral = Boolean(exercise?.unilateral) && (tracking === "weight_reps" || tracking === "bodyweight_reps");
   const log = mode === "log";
-  const specs = fieldSpecs(tracking, !log);
+  const specs = fieldSpecs(tracking, !log, unilateral);
   const headingId = `h-${block.id}`;
   let working = 0;
   let warm = 0;
@@ -98,27 +99,33 @@ export const ExerciseBlock = memo(function ExerciseBlock(props: BlockProps) {
           <Menu label={`${name}, exercise options`} items={items} />
           {(log && history || block.notes) && (
             <div className={styles.exInfo}>
-              {log && history && <LastTime history={history} tracking={tracking} />}
+              {log && history && <LastTime history={history} tracking={tracking} unilateral={unilateral} />}
               {block.notes && <p className={styles.exNotes}>{block.notes}</p>}
             </div>
           )}
         </header>
 
         {block.sets.length > 0 && (
-          <table className={styles.sets}>
+          <table className={styles.sets} data-sides={log && unilateral ? "" : undefined}>
             <caption className="sr">{name}, sets</caption>
             <colgroup>
               <col className={styles.colSet} />
               {log && <col className={styles.colPrev} />}
-              {specs.map((spec) => <col key={spec.key} />)}
-              <col />
+              {specs.map((spec) => (
+                <col key={spec.key} className={log && unilateral && (spec.key === "reps" || spec.key === "repsRight") ? styles.colSide : undefined} />
+              ))}
+              <col className={log && unilateral ? styles.colRpe : undefined} />
               {log && <col className={styles.colDone} />}
             </colgroup>
             <thead>
               <tr>
                 <th scope="col">Set</th>
                 {log && <th scope="col">Previous</th>}
-                {specs.map((spec) => <th key={spec.key} scope="col" className={styles.center}>{spec.head}</th>)}
+                {specs.map((spec) => (
+                  <th key={spec.key} scope="col" className={styles.center}>
+                    {spec.ariaLabel ? <><span aria-hidden="true">{spec.head}</span><span className="sr">{spec.long}</span></> : spec.head}
+                  </th>
+                ))}
                 <th scope="col" className={styles.center}>RPE{!log && <span className="sr"> target</span>}</th>
                 {log && <th scope="col" className={styles.center}>Done</th>}
               </tr>
@@ -139,6 +146,7 @@ export const ExerciseBlock = memo(function ExerciseBlock(props: BlockProps) {
                     state={!log ? "plan" : isLogged(set) ? "logged" : set.id === nextSetId ? "next" : "pending"}
                     exerciseName={name}
                     tracking={tracking}
+                    unilateral={unilateral}
                   />
                 );
               })}
@@ -160,15 +168,15 @@ export const ExerciseBlock = memo(function ExerciseBlock(props: BlockProps) {
   );
 });
 
-function LastTime({ history, tracking }: { history: ExerciseHistory; tracking: ExerciseInfo["tracking"] }) {
-  const runs = collapseSets(history.sets.filter((set) => !set.warmup));
+function LastTime({ history, tracking, unilateral }: { history: ExerciseHistory; tracking: ExerciseInfo["tracking"]; unilateral: boolean }) {
+  const runs = collapseSets(history.sets.filter((set) => !set.warmup), unilateral);
   if (!runs.length) return null;
   const shown = runs.slice(0, 4);
   return (
     <p className={styles.exLast}>
       Last: {dayLabel(history.day)}
       {shown.map((run, at) => (
-        <span key={at}>{at === 0 ? ", " : "; "}<Notation measures={{ ...run.measures, rpe: null }} tracking={tracking} count={run.count} /></span>
+        <span key={at}>{at === 0 ? ", " : "; "}<Notation measures={{ ...run.measures, rpe: null }} tracking={tracking} count={run.count} unilateral={unilateral} /></span>
       ))}
       {runs.length > shown.length && ", and more"}
     </p>
@@ -183,13 +191,14 @@ type RowProps = BlockProps & {
   state: "plan" | "pending" | "next" | "logged";
   exerciseName: string;
   tracking: ExerciseInfo["tracking"];
+  unilateral: boolean;
 };
 
-function previousText(previous: HistorySet, tracking: ExerciseInfo["tracking"]) {
-  return setNotation({ ...previous.measures, rpe: null }, tracking);
+function previousText(previous: HistorySet, tracking: ExerciseInfo["tracking"], unilateral: boolean) {
+  return setNotation({ ...previous.measures, rpe: null }, tracking, unilateral);
 }
 
-function SetRow({ block, set, at, label, shortLabel, state, exercise, exerciseName, tracking, history, fields, dispatch, open, onLogged }: RowProps) {
+function SetRow({ block, set, at, label, shortLabel, state, exercise, exerciseName, tracking, unilateral, history, fields, dispatch, open, onLogged }: RowProps) {
   const row = useRef<HTMLTableRowElement>(null);
   const [flagged, setFlagged] = useState<string | null>(null);
   const flagTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -197,13 +206,13 @@ function SetRow({ block, set, at, label, shortLabel, state, exercise, exerciseNa
 
   const log = state !== "plan";
   const logged = state === "logged";
-  const specs = fieldSpecs(tracking, !log);
-  const placeholder = placeholderFor(block, at, history);
+  const specs = fieldSpecs(tracking, !log, unilateral);
+  const placeholder = placeholderFor(block, at, history, unilateral);
   const previous = log ? previousFor(history, block, at) : null;
   const source = log ? set.actual : set.target;
   const hasExtra = fields.some((field) => field.exerciseId === null || field.exerciseId === block.exerciseId);
 
-  const edit = (patch: Partial<SetTarget>) => {
+  const edit = (patch: Partial<SetTarget> & Partial<SetActual>) => {
     setFlagged(null);
     dispatch(log
       ? { type: "editActual", blockId: block.id, setId: set.id, patch }
@@ -230,6 +239,7 @@ function SetRow({ block, set, at, label, shortLabel, state, exercise, exerciseNa
       actual: {
         ...set.actual,
         reps: set.actual.reps ?? placeholder.reps,
+        repsRight: set.actual.repsRight ?? placeholder.repsRight,
         duration: set.actual.duration ?? placeholder.duration,
         distance: set.actual.distance ?? placeholder.distance,
       },
@@ -290,13 +300,16 @@ function SetRow({ block, set, at, label, shortLabel, state, exercise, exerciseNa
                 type="button"
                 className={styles.prev}
                 disabled={logged}
-                aria-label={`${exerciseName}, ${label}: copy previous ${previousText(previous, tracking)}`}
+                aria-label={`${exerciseName}, ${label}: copy previous ${previousText(previous, tracking, unilateral)}`}
                 onClick={() => edit({
-                  load: previous.measures.load, reps: previous.measures.reps,
-                  duration: previous.measures.duration, distance: previous.measures.distance,
+                  load: previous.measures.load,
+                  reps: previous.measures.reps,
+                  ...(unilateral ? { repsRight: previous.measures.repsRight ?? previous.measures.reps } : {}),
+                  duration: previous.measures.duration,
+                  distance: previous.measures.distance,
                 })}
               >
-                <Notation measures={{ ...previous.measures, rpe: null }} tracking={tracking} warmup={previous.warmup} />
+                <Notation measures={{ ...previous.measures, rpe: null }} tracking={tracking} warmup={previous.warmup} unilateral={unilateral} />
               </button>
             ) : (
               <span className={styles.noPrev}><span aria-hidden="true">–</span><span className="sr">No previous set</span></span>
@@ -304,14 +317,19 @@ function SetRow({ block, set, at, label, shortLabel, state, exercise, exerciseNa
           </td>
         )}
         {specs.map((spec) => {
-          const text = `${exerciseName}, ${label} ${spec.key === "load" ? spec.head : spec.head.toLowerCase()}`;
+          const text = `${exerciseName}, ${label} ${spec.ariaLabel ?? (spec.key === "load" ? spec.head : spec.head.toLowerCase())}`;
+          const hint = log && !logged
+            ? spec.codec.format(spec.read(placeholder))
+            : logged && unilateral && spec.key === "repsRight" && set.actual.reps !== null
+              ? spec.codec.format(set.actual.reps)
+              : "";
           return (
             <td key={spec.key} className={styles.inputCell}>
               <MeasureInput
                 codec={spec.codec}
-                value={spec.read(source as never)}
+                value={spec.read(source)}
                 label={text}
-                placeholder={(log && !logged ? spec.codec.format(spec.read(placeholder as never)) : "") || spec.hint || ""}
+                placeholder={hint || spec.hint || ""}
                 inputMode={spec.inputMode}
                 result={log && spec.result}
                 flagged={flagged === text}

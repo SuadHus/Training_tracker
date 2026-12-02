@@ -110,7 +110,8 @@ ALTER TABLE exercises
   ADD COLUMN IF NOT EXISTS bar_kg numeric CHECK (bar_kg >= 0 AND bar_kg <= 100),
   ADD COLUMN IF NOT EXISTS rest_seconds int CHECK (rest_seconds BETWEEN 0 AND 3600),
   ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+  ADD COLUMN IF NOT EXISTS archived_at timestamptz,
+  ADD COLUMN IF NOT EXISTS unilateral boolean NOT NULL DEFAULT false;
 ALTER TABLE exercises ALTER COLUMN type SET DEFAULT '';
 
 UPDATE exercises e SET tracking = CASE
@@ -193,7 +194,8 @@ ALTER TABLE workout_sets
   ADD COLUMN IF NOT EXISTS target_reps_max int CHECK (target_reps_max >= 0),
   ADD COLUMN IF NOT EXISTS target_rpe numeric CHECK (target_rpe BETWEEN 1 AND 10),
   ADD COLUMN IF NOT EXISTS target_duration_seconds numeric CHECK (target_duration_seconds >= 0),
-  ADD COLUMN IF NOT EXISTS target_distance_meters numeric CHECK (target_distance_meters >= 0);
+  ADD COLUMN IF NOT EXISTS target_distance_meters numeric CHECK (target_distance_meters >= 0),
+  ADD COLUMN IF NOT EXISTS reps_right int CHECK (reps_right >= 0);
 
 DO $$
 BEGIN

@@ -109,15 +109,15 @@ th .tableWeek { font-size: var(--text-l); }
 .sets caption { text-align: left; }
 .cSet { width: 1.75rem; }
 .cValue { width: 3.75rem; text-align: right; }
-.cReps { width: 3.55rem; }
+.cReps { width: 4.25rem; }
 .cRpe { width: 2.5rem; }
-.cBar { width: 4.75rem; }
+.cBar { width: 4.05rem; }
 @media (min-width: 40em) {
-  .sets { width: 19.5rem; }
+  .sets { width: 20rem; }
   .sets.withNotes { width: 100%; }
   .cSet { width: 2.5rem; }
   .cValue { width: 4.5rem; }
-  .cReps { width: 4.3rem; }
+  .cReps { width: 4.8rem; }
   .cRpe { width: 3rem; }
   .cBar { width: 5.5rem; }
 }

@@ -20,7 +20,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 const offline = "Could not reach the server. Your pasted rows are still here. Check the connection and try again.";
 
 export function SheetImport({ known, startAs, today }: {
-  known: Array<{ name: string; tracking: Tracking }>;
+  known: Array<{ name: string; tracking: Tracking; unilateral?: boolean }>;
   startAs: Mode;
   today: string;
 }) {
@@ -37,7 +37,10 @@ export function SheetImport({ known, startAs, today }: {
   const [done, setDone] = useState<Done | null>(null);
   const id = useId();
 
-  const library = useMemo(() => new Map(known.map((exercise) => [sheetKey(exercise.name), exercise.tracking])), [known]);
+  const library = useMemo(
+    () => new Map(known.map((exercise) => [sheetKey(exercise.name), { tracking: exercise.tracking, unilateral: Boolean(exercise.unilateral) }])),
+    [known],
+  );
   const { workouts, found, clipped } = useMemo(() => readSheet(text), [text]);
   const created = useRef<HTMLParagraphElement>(null);
   // The button that was pressed is gone once the templates exist: focus goes to what was made.
@@ -93,14 +96,15 @@ export function SheetImport({ known, startAs, today }: {
   const lines = (workout: SheetWorkout) => (
     <ul className={styles.sheetLines}>
       {workout.entries.map((entry, at) => {
-        const tracking = library.get(sheetKey(entry.name)) ?? guessExercise(entry).tracking;
+        const known = library.get(sheetKey(entry.name));
+        const guessed = known ?? guessExercise(entry);
         return (
           <li key={at}>
             <span className={styles.sheetName}>
               {entry.name}
-              {!library.has(sheetKey(entry.name)) && <> <span className="tag">New</span><span className="sr">, read as {trackingLabels[tracking].toLowerCase()}</span></>}
+              {!known && <> <span className="tag">New</span><span className="sr">, read as {trackingLabels[guessed.tracking].toLowerCase()}{guessed.unilateral ? ", unilateral" : ""}</span></>}
             </span>
-            <span className={styles.sheetRows}>{entry.rows.map((row) => rowLabel(row, tracking)).join("; ")}</span>
+            <span className={styles.sheetRows}>{entry.rows.map((row) => rowLabel(row, guessed.tracking, guessed.unilateral)).join("; ")}</span>
             {entry.notes.length > 0 && <span className={styles.sheetNote}>{entry.notes.join(". ")}</span>}
           </li>
         );

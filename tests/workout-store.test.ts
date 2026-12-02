@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import {
-  WorkoutInputError, addDays, emptySet, isoWeek, noMeasures, stockholmDay, weekStart,
+  WorkoutInputError, addDays, emptySet, isoWeek, noActual, noMeasures, stockholmDay, weekStart,
   type ExerciseInfo, type SetDoc, type SetTarget, type WorkoutDoc,
 } from "../src/lib/workout-doc";
 import { databaseUrl, isolatedSchema, schemaSql } from "./isolated-schema";
@@ -41,7 +41,7 @@ after(async () => {
 });
 
 type SetSpec = {
-  reps?: number | null; load?: number | null; rpe?: number | null; duration?: number | null; warmup?: boolean;
+  reps?: number | null; repsRight?: number | null; load?: number | null; rpe?: number | null; duration?: number | null; warmup?: boolean;
   done?: boolean; target?: Partial<SetTarget>; custom?: Record<string, string | number>; at?: string;
 };
 type BlockSpec = { exercise: ExerciseInfo; sets: SetSpec[]; notes?: string; rest?: number | null };
@@ -50,7 +50,7 @@ function setDoc(spec: SetSpec): SetDoc {
   return emptySet({
     warmup: spec.warmup ?? false,
     target: { ...noMeasures, repsMax: null, ...spec.target },
-    actual: { ...noMeasures, reps: spec.reps ?? null, load: spec.load ?? null, rpe: spec.rpe ?? null, duration: spec.duration ?? null },
+    actual: { ...noActual, reps: spec.reps ?? null, repsRight: spec.repsRight ?? null, load: spec.load ?? null, rpe: spec.rpe ?? null, duration: spec.duration ?? null },
     custom: spec.custom ?? {},
     loggedAt: spec.done ? spec.at ?? new Date(Date.now() - 3_600_000).toISOString() : null,
   });
@@ -225,7 +225,7 @@ test("a template saves targets only", { skip }, async () => {
   const doc = (await store.loadWorkout(id))!;
   assert.equal(doc.status, "template");
   assert.equal(doc.day, null);
-  assert.deepEqual(doc.blocks[0].sets[0].actual, noMeasures);
+  assert.deepEqual(doc.blocks[0].sets[0].actual, noActual);
   assert.equal(doc.blocks[0].sets[0].loggedAt, null);
   assert.equal(doc.blocks[0].sets[0].target.load, 40);
 });
@@ -986,5 +986,72 @@ test("upcoming planned sessions expose target plans for the nearest active week 
 
   // After all planned sessions, returns null.
   assert.equal(await pub.publicUpcomingPlanned(afterNextMon), null);
+});
+
+test("unilateral exercises persist L/R reps, double-count both sides in volume and keep per-limb 1RM estimates", { skip }, async () => {
+  await reset();
+  const splitSquat = await store.saveExercise({
+    name: "Bulgarian split squat", tracking: "weight_reps", equipment: "dumbbell", primaryMuscle: "Quads", unilateral: true,
+  });
+  assert.equal(splitSquat.unilateral, true);
+  // Timed exercises cannot be marked unilateral.
+  const sidePlank = await store.saveExercise({
+    name: "Side plank", tracking: "duration", equipment: "bodyweight", primaryMuscle: "Core", unilateral: true,
+  });
+  assert.equal(sidePlank.unilateral, false);
+
+  const day = addDays(today, -1);
+  const id = await completed(day, [
+    {
+      exercise: splitSquat,
+      sets: [
+        { warmup: true, reps: 8, repsRight: 8, load: 10, done: true },
+        { reps: 10, repsRight: 8, load: 20, rpe: 8, done: true },
+        { reps: 10, repsRight: 10, load: 20, rpe: 9, done: true },
+        // Legacy/symmetric shorthand: only reps set, still counts both sides (10 * 2).
+        { reps: 10, repsRight: null, load: 20, done: true },
+      ],
+    },
+    { exercise: squat, sets: [lifted(5, 100)] },
+  ], "Lower");
+
+  const doc = (await store.loadWorkout(id))!;
+  assert.deepEqual(doc.blocks[0].sets.map((s) => [s.actual.reps, s.actual.repsRight]), [
+    [8, 8], [10, 8], [10, 10], [10, null],
+  ]);
+
+  const hist = await store.exerciseHistory([splitSquat.id], { before: today });
+  assert.deepEqual(hist[splitSquat.id].sets.map((s) => [s.measures.reps, s.measures.repsRight]), [
+    [8, 8], [10, 8], [10, 10], [10, null],
+  ]);
+
+  // Volume: (20 * 18) + (20 * 20) + (20 * 20) + (100 * 5) = 360 + 400 + 400 + 500 = 1660.
+  const workout = (await pub.publicWorkout(id))!;
+  assert.equal(workout.blocks[0].exercise.unilateral, true);
+  assert.equal(workout.summary.workSets, 4);
+  assert.equal(workout.summary.volume, 1660);
+
+  const [week] = await pub.publicWeeks({ limit: 1 });
+  assert.equal(week.volume, 1660);
+  // 10/10 and legacy 10/null collapse into one run of 2, separate from 10/8.
+  assert.deepEqual(week.sessions[0].blocks[0].runs.map((run) => [run.measures.reps, run.measures.repsRight, run.count]), [
+    [10, 8, 1],
+    [10, 10, 2],
+  ]);
+
+  // Library est. 1RM uses single-limb reps (10, not 20): 20 * (1 + 10/30) ≈ 26.67.
+  const lib = await store.exerciseLibrary();
+  const entry = lib.find((item) => item.id === splitSquat.id)!;
+  assert.equal(entry.unilateral, true);
+  assert.ok(entry.best);
+  assert.equal(Math.round(entry.best.estimate), 27);
+
+  // Copying to a template turns logged sets into per-side targets cleanly.
+  const tplId = await store.copyToTemplate(id, { title: "Lower template" });
+  const tpl = (await store.loadWorkout(tplId))!;
+  assert.deepEqual(tpl.blocks[0].sets.map((s) => s.target.reps), [8, 10, 10, 10]);
+
+  await schema.rows("DELETE FROM workouts");
+  await schema.rows("DELETE FROM exercises WHERE id = ANY($1::uuid[])", [[splitSquat.id, sidePlank.id]]);
 });
 

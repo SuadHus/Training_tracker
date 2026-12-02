@@ -38,8 +38,8 @@ function status(session: BlockSession, today: string): { label: string; classNam
  * was skipped says so in words.
  */
 function Line({ line, finished }: { line: BlockLine; finished: boolean }) {
-  const planned = line.planned.map((row) => rowLabel(row, line.tracking)).join("; ");
-  const done = line.done.map((row) => rowLabel(row, line.tracking)).join("; ");
+  const planned = line.planned.map((row) => rowLabel(row, line.tracking, line.unilateral)).join("; ");
+  const done = line.done.map((row) => rowLabel(row, line.tracking, line.unilateral)).join("; ");
   if (!finished) {
     return <li><span className={styles.lineName}>{line.exercise}</span><span className={styles.lineDone}>{planned}</span></li>;
   }

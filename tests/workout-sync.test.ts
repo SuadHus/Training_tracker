@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptySet, noMeasures, type BlockDoc, type SetDoc, type WorkoutDoc, type WorkoutDraft } from "../src/lib/workout-doc";
+import { emptySet, noActual, noMeasures, type BlockDoc, type SetDoc, type WorkoutDoc, type WorkoutDraft } from "../src/lib/workout-doc";
 import { draftOf } from "../src/lib/workout-edit";
 import {
   copyKey, fingerprint, isCopyKey, isDraftShape, mirrorKey, readMirror, readMirrors, rebaseDraft, retryDelay, settleSave, writeMirror,
@@ -12,7 +12,7 @@ const at = (minute: number) => `2026-11-22T10:${String(minute).padStart(2, "0")}
 /** A working set: planned 100 x 5, and logged with those numbers when `done` gives the minute. */
 const set = (n: number, done: number | null = null, patch: Partial<SetDoc> = {}): SetDoc => emptySet({
   id: id(n), target: { ...noMeasures, repsMax: null, reps: 5, load: 100 },
-  actual: done === null ? { ...noMeasures } : { ...noMeasures, reps: 5, load: 100 },
+  actual: done === null ? { ...noActual } : { ...noActual, reps: 5, load: 100 },
   loggedAt: done === null ? null : at(done), ...patch,
 });
 const block = (n: number, sets: SetDoc[], patch: Partial<BlockDoc> = {}): BlockDoc => ({
@@ -76,19 +76,19 @@ test("each side keeps the fields only it changed, down to one number in a set", 
   const base = draft([block(1, [set(1, 1)]), block(2, [set(2)])]);
   // There: an effort on the logged set, a new title, a cue on the second exercise.
   const theirs = draft([
-    block(1, [set(1, 1, { actual: { ...noMeasures, reps: 5, load: 100, rpe: 8 } })]), block(2, [set(2)], { notes: "Slow down" }),
+    block(1, [set(1, 1, { actual: { ...noActual, reps: 5, load: 100, rpe: 8 } })]), block(2, [set(2)], { notes: "Slow down" }),
   ], { title: "Upper A, heavy" });
   // Here: the reps of that same set corrected, a note, a rest time on the second exercise.
   const mine = draft([
-    block(1, [set(1, 1, { actual: { ...noMeasures, reps: 4, load: 100 } })]), block(2, [set(2)], { restSeconds: 90 }),
+    block(1, [set(1, 1, { actual: { ...noActual, reps: 4, load: 100 } })]), block(2, [set(2)], { restSeconds: 90 }),
   ], { notes: "Shoulder fine" });
   const merged = rebaseDraft(base, mine, theirs);
   assert.deepEqual([merged.title, merged.notes], ["Upper A, heavy", "Shoulder fine"]);
-  assert.deepEqual(merged.blocks[0].sets[0].actual, { ...noMeasures, reps: 4, load: 100, rpe: 8 });
+  assert.deepEqual(merged.blocks[0].sets[0].actual, { ...noActual, reps: 4, load: 100, rpe: 8 });
   assert.deepEqual([merged.blocks[1].notes, merged.blocks[1].restSeconds], ["Slow down", 90]);
   // Where both changed the same number, the phone in hand wins.
-  const clash = rebaseDraft(base, draft([block(1, [set(1, 1, { actual: { ...noMeasures, reps: 3, load: 100 } })]), block(2, [set(2)])]),
-    draft([block(1, [set(1, 1, { actual: { ...noMeasures, reps: 6, load: 100 } })]), block(2, [set(2)])]));
+  const clash = rebaseDraft(base, draft([block(1, [set(1, 1, { actual: { ...noActual, reps: 3, load: 100 } })]), block(2, [set(2)])]),
+    draft([block(1, [set(1, 1, { actual: { ...noActual, reps: 6, load: 100 } })]), block(2, [set(2)])]));
   assert.equal(clash.blocks[0].sets[0].actual.reps, 3);
 });
 
@@ -126,7 +126,7 @@ test("the order follows whoever moved things", () => {
 
 test("un-logging is kept when one side did it on purpose, and a tick never stays over nothing", () => {
   const base = draft([block(1, [set(1, 1), set(2, 2)])]);
-  const mine = draft([block(1, [set(1, null, { actual: { ...noMeasures, reps: 5, load: 100 } }), set(2, 2)])]);
+  const mine = draft([block(1, [set(1, null, { actual: { ...noActual, reps: 5, load: 100 } }), set(2, 2)])]);
   assert.deepEqual(logged(rebaseDraft(base, mine, base)), ["-5"]);
   // There the numbers of set 2 were cleared, which takes it out of the log; here it was logged again. The tick brings its numbers.
   const cleared = draft([block(1, [set(1, 1), set(2)])]);
@@ -139,23 +139,23 @@ test("un-logging is kept when one side did it on purpose, and a tick never stays
 
 test("a logged set travels whole: its numbers are the ones its tick was given", () => {
   // Typed but not logged yet: 100 x 5. One side taps done; the other clears the reps field of its stale draft.
-  const typed = set(1, null, { actual: { ...noMeasures, reps: 5, load: 100 } });
+  const typed = set(1, null, { actual: { ...noActual, reps: 5, load: 100 } });
   const base = draft([block(1, [typed])]);
   const done = draft([block(1, [set(1, 3)])]);
-  const emptied = draft([block(1, [set(1, null, { actual: { ...noMeasures, load: 100 } })])]);
+  const emptied = draft([block(1, [set(1, null, { actual: { ...noActual, load: 100 } })])]);
   for (const merged of [rebaseDraft(base, done, emptied), rebaseDraft(base, emptied, done)]) {
-    assert.deepEqual([merged.blocks[0].sets[0].loggedAt, merged.blocks[0].sets[0].actual], [at(3), { ...noMeasures, reps: 5, load: 100 }]);
+    assert.deepEqual([merged.blocks[0].sets[0].loggedAt, merged.blocks[0].sets[0].actual], [at(3), { ...noActual, reps: 5, load: 100 }]);
   }
   // Both sides log the same set with different numbers: the result is one of the two, never a mix.
   const empty = draft([block(1, [set(1)])]);
-  const here = draft([block(1, [set(1, 4, { actual: { ...noMeasures, reps: 5, load: 60 } })])]);
-  const there = draft([block(1, [set(1, 6, { actual: { ...noMeasures, reps: 8, load: 100, rpe: 9 } })])]);
+  const here = draft([block(1, [set(1, 4, { actual: { ...noActual, reps: 5, load: 60 } })])]);
+  const there = draft([block(1, [set(1, 6, { actual: { ...noActual, reps: 8, load: 100, rpe: 9 } })])]);
   assert.deepEqual(rebaseDraft(empty, here, there).blocks[0].sets[0], here.blocks[0].sets[0]);
   assert.deepEqual(rebaseDraft(empty, there, here).blocks[0].sets[0], there.blocks[0].sets[0]);
   // Numbers typed on both sides into a set nobody ticked are still combined field by field.
-  const loaded = draft([block(1, [set(1, null, { actual: { ...noMeasures, load: 105 } })])]);
-  const counted = draft([block(1, [set(1, null, { actual: { ...noMeasures, reps: 4 } })])]);
-  assert.deepEqual(rebaseDraft(empty, loaded, counted).blocks[0].sets[0].actual, { ...noMeasures, reps: 4, load: 105 });
+  const loaded = draft([block(1, [set(1, null, { actual: { ...noActual, load: 105 } })])]);
+  const counted = draft([block(1, [set(1, null, { actual: { ...noActual, reps: 4 } })])]);
+  assert.deepEqual(rebaseDraft(empty, loaded, counted).blocks[0].sets[0].actual, { ...noActual, reps: 4, load: 105 });
 });
 
 test("sets logged for an exercise that the other side replaced move to a block of their own", () => {
@@ -293,4 +293,28 @@ test("equal drafts have one fingerprint whatever the order of their keys", () =>
   assert.match(fingerprint(one), /^[0-9a-f]{16}$/);
   const seen = new Set([one, draft([block(1, [set(1, 2)])]), draft([block(1, [set(1)])]), draft([block(2, [set(1, 1)])]), draft([], { notes: " " })].map(fingerprint));
   assert.equal(seen.size, 5);
+});
+
+test("a legacy mirror without repsRight is accepted and normalized, and L/R edits merge cleanly", () => {
+  const legacyActual = { reps: 10, load: 20, rpe: null, duration: null, distance: null };
+  const legacyDraft = {
+    title: "Lower", day: "2026-11-22", notes: "",
+    blocks: [{
+      id: id(101), exerciseId: id(201), notes: "", restSeconds: null,
+      sets: [{ id: id(1), warmup: false, target: { ...noMeasures, repsMax: null }, actual: legacyActual, custom: {}, loggedAt: at(1) }],
+    }],
+  };
+  assert.equal(isDraftShape(legacyDraft), true);
+  const current = server(draft([block(1, [set(1)])], { title: "Lower" }), 4);
+  const read = readMirror(JSON.stringify({ revision: 4, draft: legacyDraft }), current);
+  assert.equal(read.action, "apply");
+  if (read.action === "apply") {
+    assert.equal(read.draft.blocks[0].sets[0].actual.repsRight, null);
+    assert.equal(read.draft.blocks[0].sets[0].actual.reps, 10);
+  }
+
+  const base = draft([block(1, [set(1, null, { actual: { ...noActual, load: 20 } })])]);
+  const left = draft([block(1, [set(1, null, { actual: { ...noActual, load: 20, reps: 10 } })])]);
+  const right = draft([block(1, [set(1, null, { actual: { ...noActual, load: 20, repsRight: 8 } })])]);
+  assert.deepEqual(rebaseDraft(base, left, right).blocks[0].sets[0].actual, { ...noActual, load: 20, reps: 10, repsRight: 8 });
 });

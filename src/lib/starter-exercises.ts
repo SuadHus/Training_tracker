@@ -6,10 +6,14 @@ export type StarterExercise = {
   equipment: Equipment;
   primaryMuscle: string;
   secondaryMuscles: string[];
+  unilateral?: boolean;
 };
 
-const lift = (name: string, equipment: Equipment, primaryMuscle: string, secondaryMuscles: string[] = [], tracking: Tracking = "weight_reps"): StarterExercise =>
-  ({ name, tracking, equipment, primaryMuscle, secondaryMuscles });
+const lift = (
+  name: string, equipment: Equipment, primaryMuscle: string, secondaryMuscles: string[] = [],
+  tracking: Tracking = "weight_reps", unilateral = false,
+): StarterExercise =>
+  ({ name, tracking, equipment, primaryMuscle, secondaryMuscles, ...(unilateral ? { unilateral: true } : {}) });
 
 export const starterExercises: readonly StarterExercise[] = [
   lift("Back squat", "barbell", "Quads", ["Glutes", "Hamstrings", "Core"]),
@@ -42,7 +46,7 @@ export const starterExercises: readonly StarterExercise[] = [
   lift("Dumbbell row", "dumbbell", "Back", ["Biceps"]),
   lift("Dumbbell curl", "dumbbell", "Biceps", ["Forearms"]),
   lift("Lateral raise", "dumbbell", "Shoulders"),
-  lift("Bulgarian split squat", "dumbbell", "Quads", ["Glutes"]),
+  lift("Bulgarian split squat", "dumbbell", "Quads", ["Glutes"], "weight_reps", true),
   lift("Plank", "bodyweight", "Core", [], "duration"),
   lift("Running", "other", "Full body", ["Quads", "Calves"], "distance_duration"),
   lift("Rowing", "machine", "Full body", ["Back", "Quads"], "distance_duration"),

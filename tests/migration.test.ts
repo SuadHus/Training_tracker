@@ -164,6 +164,14 @@ test("workouts gained a nullable time in minutes, empty for everything that was 
   await legacy.run("BEGIN; UPDATE workouts SET duration_minutes = 1; UPDATE workouts SET duration_minutes = 1440; ROLLBACK;");
 });
 
+test("exercises gained unilateral (default false) and workout_sets gained nullable non-negative reps_right", { skip }, async () => {
+  const [uniCount] = await legacy.rows<{ count: number }>("SELECT count(*)::int AS count FROM exercises WHERE unilateral");
+  assert.equal(uniCount.count, 0);
+  const [rightCount] = await legacy.rows<{ count: number }>("SELECT count(*)::int AS count FROM workout_sets WHERE reps_right IS NOT NULL");
+  assert.equal(rightCount.count, 0);
+  await assert.rejects(legacy.run("UPDATE workout_sets SET reps_right = -1"), /reps_right/);
+});
+
 test("applying the schema again changes nothing", { skip }, async () => {
   assert.equal(JSON.stringify(await snapshot()), secondRun);
   const migrations = await legacy.rows<{ name: string }>("SELECT name FROM schema_migrations");

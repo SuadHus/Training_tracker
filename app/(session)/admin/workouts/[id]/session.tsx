@@ -170,10 +170,17 @@ export function WorkoutSession({ initial, exercises: initialExercises, fields, h
     const history = await historyFor(exercise.id);
     if (replace) {
       const block = doc.blocks.find((item) => item.id === replace);
-      const same = exerciseById.get(block?.exerciseId ?? "")?.tracking === exercise.tracking;
+      const current = exerciseById.get(block?.exerciseId ?? "");
+      const same = current?.tracking === exercise.tracking;
       // Numbers only carry over to an exercise that records the same things. Logged ones are not cleared without asking.
       if (!same && block?.sets.some(isLogged)) return setSheet({ kind: "replaceBlock", blockId: replace, exerciseId: exercise.id });
-      dispatch({ type: "replaceExercise", blockId: replace, exerciseId: exercise.id, clear: !same });
+      dispatch({
+        type: "replaceExercise",
+        blockId: replace,
+        exerciseId: exercise.id,
+        clear: !same,
+        clearRight: Boolean(current?.unilateral && !exercise.unilateral),
+      });
     } else {
       const block = { id: newId(), exerciseId: exercise.id, notes: "", restSeconds: null, sets: starterSets(exercise, history, template) };
       dispatch({ type: "addBlock", block });
@@ -291,7 +298,7 @@ export function WorkoutSession({ initial, exercises: initialExercises, fields, h
       {live && rest && <RestTimer rest={rest} onChange={changeRest} />}
 
       <DetailsSheet open={kind === "details"} onClose={() => close("details")} doc={doc} today={today} dispatch={dispatch} />
-      <FinishSheet open={kind === "finish"} onClose={() => close("finish")} doc={doc} status={status} dispatch={dispatch} flush={flush} />
+      <FinishSheet open={kind === "finish"} onClose={() => close("finish")} doc={doc} exercises={exercises} status={status} dispatch={dispatch} flush={flush} />
       <SaveTemplateSheet open={kind === "saveTemplate"} onClose={() => close("saveTemplate")} doc={doc} dirty={isDirty} flush={flush} />
       <PlanDaySheet open={kind === "planDay"} onClose={() => close("planDay")} doc={doc} today={today} dirty={isDirty} flush={flush} />
       <DeleteSheet open={kind === "delete"} onClose={() => close("delete")} doc={doc} />

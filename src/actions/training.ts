@@ -73,12 +73,15 @@ export async function historyAction(
 }
 
 export async function quickAddExerciseAction(
-  input: { name: string; tracking: Tracking; equipment: Equipment; primaryMuscle: string },
+  input: { name: string; tracking: Tracking; equipment: Equipment; primaryMuscle: string; unilateral?: boolean },
 ): Promise<{ ok: true; exercise: ExerciseInfo } | Failure> {
   await requireOwner();
   if (typeof input !== "object" || input === null) return unreadable;
-  const { name, tracking, equipment, primaryMuscle } = input;
-  return attempt(async () => ({ ok: true as const, exercise: await saveExercise({ name, tracking, equipment, primaryMuscle }) }));
+  const { name, tracking, equipment, primaryMuscle, unilateral } = input;
+  return attempt(async () => ({
+    ok: true as const,
+    exercise: await saveExercise({ name, tracking, equipment, primaryMuscle, unilateral }),
+  }));
 }
 
 async function waitBriefly(work: Promise<unknown>, ms: number) {
@@ -126,10 +129,10 @@ export async function saveExerciseAction(
 ): Promise<{ ok: true; exercise: ExerciseInfo } | Failure> {
   await requireOwner();
   if (typeof input !== "object" || input === null) return unreadable;
-  const { id, name, tracking, equipment, barKg, restSeconds, primaryMuscle, secondaryMuscles, notes } = input;
+  const { id, name, tracking, equipment, barKg, restSeconds, primaryMuscle, secondaryMuscles, notes, unilateral } = input;
   return attempt(async () => ({
     ok: true as const,
-    exercise: await saveExercise({ id, name, tracking, equipment, barKg, restSeconds, primaryMuscle, secondaryMuscles, notes }),
+    exercise: await saveExercise({ id, name, tracking, equipment, barKg, restSeconds, primaryMuscle, secondaryMuscles, notes, unilateral }),
   }));
 }
 

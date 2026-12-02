@@ -147,6 +147,18 @@
 .colSet { width: calc(var(--tap) + var(--gutter)); }
 .colPrev { width: 4.5rem; }
 .colDone { width: calc(var(--tap) + var(--gutter)); }
+/* Unilateral sets carry both L and R inputs: keep every touch target at least 44px while giving kg room for decimals. */
+@media (max-width: 28em) {
+  .sets[data-sides] .colPrev { width: 4rem; }
+  .sets[data-sides] .colSide,
+  .sets[data-sides] .colRpe { width: 2.85rem; }
+  .sets[data-sides] .input { font-size: 1rem; }
+}
+@media (max-width: 23.99em) {
+  .sets[data-sides] .colPrev { width: 3.75rem; }
+  .sets[data-sides] .colSide,
+  .sets[data-sides] .colRpe { width: 2.75rem; }
+}
 
 .sets .setRow > * { padding-top: 0.3rem; padding-bottom: 0.3rem; border-top: 1px solid var(--hairline); }
 .sets tbody tr:first-child > * { border-top: 0; }

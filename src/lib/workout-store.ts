@@ -3,7 +3,7 @@
 import { query, transaction } from "./db";
 import {
   EQUIPMENT, TRACKINGS, WorkoutInputError, addDays, isDay, isId, limits, parseWorkoutDraft, rejectNul, stockholmDay,
-  type BlockDoc, type Equipment, type ExerciseInfo, type FieldInfo, type FieldKind, type Measures, type SetDoc,
+  type BlockDoc, type Equipment, type ExerciseInfo, type FieldInfo, type FieldKind, type Measures, type SetActual, type SetDoc,
   type Tracking, type WorkoutDoc, type WorkoutStatus,
 } from "./workout-doc";
 import { buildDraft, guessExercise, parseSheet, sheetKey, sheetLimits, type SheetEntry } from "./sheet-import";
@@ -17,18 +17,18 @@ const iso = (value: Date | null): string | null => (value ? value.toISOString() 
 // Exercises and fields --------------------------------------------------------
 
 const exerciseColumns = `e.id, e.name, e.tracking, e.equipment, e.bar_kg::float8 AS bar_kg, e.rest_seconds,
-  e.primary_muscle, e.secondary_muscles, e.notes, (e.archived_at IS NOT NULL) AS archived`;
+  e.primary_muscle, e.secondary_muscles, e.notes, (e.archived_at IS NOT NULL) AS archived, e.unilateral`;
 
 type ExerciseRow = {
   id: string; name: string; tracking: Tracking; equipment: Equipment; bar_kg: number | null; rest_seconds: number | null;
-  primary_muscle: string; secondary_muscles: string[]; notes: string; archived: boolean;
+  primary_muscle: string; secondary_muscles: string[]; notes: string; archived: boolean; unilateral: boolean;
 };
 
 function exerciseFrom(row: ExerciseRow): ExerciseInfo {
   return {
     id: row.id, name: row.name, tracking: row.tracking, equipment: row.equipment, barKg: row.bar_kg,
     restSeconds: row.rest_seconds, primaryMuscle: row.primary_muscle, secondaryMuscles: row.secondary_muscles,
-    notes: row.notes, archived: row.archived,
+    notes: row.notes, archived: row.archived, unilateral: row.unilateral,
   };
 }
 
@@ -56,9 +56,14 @@ export async function listFields(): Promise<FieldInfo[]> {
 
 // Loading a workout -----------------------------------------------------------
 
-const measuresFrom = (row: Record<string, number | null>, prefix: string): Measures => ({
+const measuresFrom = (row: Record<string, number | null>, prefix: string): Omit<Measures, "repsRight"> => ({
   reps: row[`${prefix}reps`], load: row[`${prefix}load`], rpe: row[`${prefix}rpe`],
   duration: row[`${prefix}duration`], distance: row[`${prefix}distance`],
+});
+
+const actualFrom = (row: Record<string, number | null>, prefix: string): SetActual => ({
+  ...measuresFrom(row, prefix),
+  repsRight: row[`${prefix}reps_right`] ?? null,
 });
 
 async function loadWith(run: Run, id: string): Promise<WorkoutDoc | null> {
@@ -77,7 +82,7 @@ async function loadWith(run: Run, id: string): Promise<WorkoutDoc | null> {
         target_reps AS t_reps, target_reps_max AS t_reps_max, target_load_kg::float8 AS t_load,
         target_rpe::float8 AS t_rpe, target_duration_seconds::float8 AS t_duration,
         target_distance_meters::float8 AS t_distance,
-        reps AS a_reps, load_kg::float8 AS a_load, rpe::float8 AS a_rpe,
+        reps AS a_reps, reps_right AS a_reps_right, load_kg::float8 AS a_load, rpe::float8 AS a_rpe,
         duration_seconds::float8 AS a_duration, distance_meters::float8 AS a_distance
       FROM workout_sets WHERE workout_id = $1 ORDER BY position, id`, [id],
   );
@@ -88,7 +93,7 @@ async function loadWith(run: Run, id: string): Promise<WorkoutDoc | null> {
       id: row.id,
       warmup: row.warmup,
       target: { ...measuresFrom(row, "t_"), repsMax: row.t_reps_max },
-      actual: measuresFrom(row, "a_"),
+      actual: actualFrom(row, "a_"),
       custom: row.custom_values ?? {},
       loggedAt: iso(row.logged_at),
     });
@@ -134,8 +139,8 @@ export async function exerciseHistory(
         GROUP BY s.exercise_id, w.id, w.local_day
       )
       SELECT r.exercise_id, r.workout_id, r.local_day::text AS day, s.warmup, s.reps AS a_reps,
-          s.load_kg::float8 AS a_load, s.rpe::float8 AS a_rpe, s.duration_seconds::float8 AS a_duration,
-          s.distance_meters::float8 AS a_distance
+          s.reps_right AS a_reps_right, s.load_kg::float8 AS a_load, s.rpe::float8 AS a_rpe,
+          s.duration_seconds::float8 AS a_duration, s.distance_meters::float8 AS a_distance
         FROM ranked r JOIN workout_sets s
           ON s.workout_id = r.workout_id AND s.exercise_id = r.exercise_id AND s.logged_at IS NOT NULL
         WHERE r.place = 1 ORDER BY r.exercise_id, s.position, s.id`,
@@ -144,7 +149,7 @@ export async function exerciseHistory(
   const history: Record<string, ExerciseHistory> = {};
   for (const row of rows) {
     const entry = (history[row.exercise_id] ??= { day: row.day, workoutId: row.workout_id, sets: [] });
-    entry.sets.push({ warmup: row.warmup, measures: measuresFrom(row, "a_") });
+    entry.sets.push({ warmup: row.warmup, measures: actualFrom(row, "a_") });
   }
   return history;
 }
@@ -203,22 +208,22 @@ export async function saveWorkout(id: string, baseRevision: number, draft: unkno
       const upsertedSets = await run(
         `INSERT INTO workout_sets (id, workout_id, workout_exercise_id, exercise_id, position, warmup,
             target_reps, target_reps_max, target_load_kg, target_rpe, target_duration_seconds, target_distance_meters,
-            reps, load_kg, rpe, duration_seconds, distance_meters, custom_values, logged_at)
+            reps, reps_right, load_kg, rpe, duration_seconds, distance_meters, custom_values, logged_at)
           SELECT s.id, $1::uuid, s.block_id, s.exercise_id, s.position, s.warmup,
             s.t_reps, s.t_reps_max, s.t_load, s.t_rpe, s.t_duration, s.t_distance,
-            s.a_reps, s.a_load, s.a_rpe, s.a_duration, s.a_distance, s.custom::jsonb, s.logged_at
+            s.a_reps, s.a_reps_right, s.a_load, s.a_rpe, s.a_duration, s.a_distance, s.custom::jsonb, s.logged_at
           FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::int[], $6::boolean[],
             $7::int[], $8::int[], $9::numeric[], $10::numeric[], $11::numeric[], $12::numeric[],
-            $13::int[], $14::numeric[], $15::numeric[], $16::numeric[], $17::numeric[], $18::text[], $19::timestamptz[])
+            $13::int[], $14::int[], $15::numeric[], $16::numeric[], $17::numeric[], $18::numeric[], $19::text[], $20::timestamptz[])
             AS s(id, block_id, exercise_id, position, warmup, t_reps, t_reps_max, t_load, t_rpe, t_duration, t_distance,
-              a_reps, a_load, a_rpe, a_duration, a_distance, custom, logged_at)
+              a_reps, a_reps_right, a_load, a_rpe, a_duration, a_distance, custom, logged_at)
           ON CONFLICT (id) DO UPDATE SET workout_exercise_id = EXCLUDED.workout_exercise_id,
             exercise_id = EXCLUDED.exercise_id, position = EXCLUDED.position, warmup = EXCLUDED.warmup,
             target_reps = EXCLUDED.target_reps, target_reps_max = EXCLUDED.target_reps_max,
             target_load_kg = EXCLUDED.target_load_kg, target_rpe = EXCLUDED.target_rpe,
             target_duration_seconds = EXCLUDED.target_duration_seconds,
             target_distance_meters = EXCLUDED.target_distance_meters,
-            reps = EXCLUDED.reps, load_kg = EXCLUDED.load_kg, rpe = EXCLUDED.rpe,
+            reps = EXCLUDED.reps, reps_right = EXCLUDED.reps_right, load_kg = EXCLUDED.load_kg, rpe = EXCLUDED.rpe,
             duration_seconds = EXCLUDED.duration_seconds, distance_meters = EXCLUDED.distance_meters,
             custom_values = EXCLUDED.custom_values, logged_at = EXCLUDED.logged_at
             WHERE workout_sets.workout_id = EXCLUDED.workout_id`,
@@ -228,10 +233,10 @@ export async function saveWorkout(id: string, baseRevision: number, draft: unkno
           flat.map(({ set }) => set.target.reps), flat.map(({ set }) => set.target.repsMax),
           flat.map(({ set }) => set.target.load), flat.map(({ set }) => set.target.rpe),
           flat.map(({ set }) => set.target.duration), flat.map(({ set }) => set.target.distance),
-          flat.map(({ set }) => set.actual.reps), flat.map(({ set }) => set.actual.load),
-          flat.map(({ set }) => set.actual.rpe), flat.map(({ set }) => set.actual.duration),
-          flat.map(({ set }) => set.actual.distance), flat.map(({ set }) => JSON.stringify(set.custom)),
-          flat.map(({ set }) => set.loggedAt),
+          flat.map(({ set }) => set.actual.reps), flat.map(({ set }) => set.actual.repsRight),
+          flat.map(({ set }) => set.actual.load), flat.map(({ set }) => set.actual.rpe),
+          flat.map(({ set }) => set.actual.duration), flat.map(({ set }) => set.actual.distance),
+          flat.map(({ set }) => JSON.stringify(set.custom)), flat.map(({ set }) => set.loggedAt),
         ],
       );
       if (upsertedSets.rowCount !== flat.length) throw new WorkoutInputError(reload);
@@ -339,8 +344,8 @@ export async function copyToTemplate(workoutId: string, input: { id?: string; ti
         INSERT INTO workout_sets (id, workout_id, workout_exercise_id, exercise_id, position, warmup, target_reps,
             target_reps_max, target_load_kg, target_rpe, target_duration_seconds, target_distance_meters)
         SELECT gen_random_uuid(), $1, m.new_id, m.exercise_id, row_number() OVER (ORDER BY s.position, s.id), s.warmup,
-          CASE WHEN s.logged_at IS NULL THEN s.target_reps ELSE s.reps END,
-          CASE WHEN s.logged_at IS NULL THEN s.target_reps_max WHEN s.target_reps_max > s.reps THEN s.target_reps_max END,
+          CASE WHEN s.logged_at IS NULL THEN s.target_reps ELSE coalesce(s.reps, s.reps_right) END,
+          CASE WHEN s.logged_at IS NULL THEN s.target_reps_max WHEN s.target_reps_max > coalesce(s.reps, s.reps_right) THEN s.target_reps_max END,
           CASE WHEN s.logged_at IS NULL THEN s.target_load_kg ELSE s.load_kg END,
           s.target_rpe,
           CASE WHEN s.logged_at IS NULL THEN s.target_duration_seconds ELSE s.duration_seconds END,
@@ -509,7 +514,7 @@ export async function deskData(): Promise<DeskData> {
 export type ExerciseUsage = ExerciseInfo & {
   sessions: number;
   lastDay: string | null;
-  best: { load: number; reps: number; estimate: number } | null;
+  best: { load: number; reps: number | null; repsRight: number | null; estimate: number } | null;
   /** Fields scoped to this exercise; fields offered for every exercise are not counted. */
   fieldCount: number;
 };
@@ -517,7 +522,7 @@ export type ExerciseUsage = ExerciseInfo & {
 export async function exerciseLibrary(): Promise<ExerciseUsage[]> {
   const { rows } = await query<ExerciseRow & Record<string, any>>(
     `SELECT ${exerciseColumns}, coalesce(u.sessions, 0)::int AS sessions, u.last_day,
-        b.load AS best_load, b.reps AS best_reps, b.estimate AS best_estimate,
+        b.load AS best_load, b.reps AS best_reps, b.reps_right AS best_reps_right, b.estimate AS best_estimate,
         (SELECT count(*) FROM field_definitions f WHERE f.exercise_id = e.id)::int AS field_count
       FROM exercises e
       LEFT JOIN LATERAL (
@@ -526,11 +531,14 @@ export async function exerciseLibrary(): Promise<ExerciseUsage[]> {
         WHERE s.exercise_id = e.id AND s.logged_at IS NOT NULL
       ) u ON true
       LEFT JOIN LATERAL (
-        SELECT s.load_kg::float8 AS load, s.reps,
-          (s.load_kg * CASE WHEN s.reps = 1 THEN 1 ELSE 1 + s.reps / 30.0 END)::float8 AS estimate
+        SELECT s.load_kg::float8 AS load, s.reps, s.reps_right,
+          (s.load_kg * CASE WHEN r.n = 1 THEN 1 ELSE 1 + r.n / 30.0 END)::float8 AS estimate
         FROM workout_sets s JOIN workouts w ON w.id = s.workout_id AND w.status = 'completed'
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN e.unilateral THEN GREATEST(coalesce(s.reps, 0), coalesce(s.reps_right, 0)) ELSE coalesce(s.reps, 0) END AS n
+        ) r
         WHERE s.exercise_id = e.id AND s.logged_at IS NOT NULL AND NOT s.warmup AND s.load_kg > 0
-          AND s.reps BETWEEN 1 AND 10 AND e.tracking = 'weight_reps'
+          AND r.n BETWEEN 1 AND 10 AND e.tracking = 'weight_reps'
         ORDER BY estimate DESC, w.local_day DESC, s.id LIMIT 1
       ) b ON true
       ORDER BY lower(e.name), e.id`,
@@ -539,7 +547,9 @@ export async function exerciseLibrary(): Promise<ExerciseUsage[]> {
     ...exerciseFrom(row),
     sessions: row.sessions,
     lastDay: row.last_day,
-    best: row.best_load === null ? null : { load: row.best_load, reps: row.best_reps, estimate: row.best_estimate },
+    best: row.best_load === null ? null : {
+      load: row.best_load, reps: row.best_reps, repsRight: row.best_reps_right, estimate: row.best_estimate,
+    },
     fieldCount: row.field_count,
   }));
 }
@@ -562,7 +572,7 @@ function numberIn(value: unknown, what: string, min: number, max: number, intege
 
 export async function saveExercise(input: {
   id?: string; name: string; tracking: Tracking; equipment: Equipment; barKg?: number | null; restSeconds?: number | null;
-  primaryMuscle: string; secondaryMuscles?: string[]; notes?: string;
+  primaryMuscle: string; secondaryMuscles?: string[]; notes?: string; unilateral?: boolean;
 }): Promise<ExerciseInfo> {
   const name = bounded(input.name, "The name", 100);
   const primary = bounded(input.primaryMuscle, "The primary muscle", 50);
@@ -579,18 +589,19 @@ export async function saveExercise(input: {
   const barKg = input.equipment === "barbell" ? numberIn(input.barKg, "The bar weight", 0, 100, false) : null;
   const restSeconds = numberIn(input.restSeconds, "Rest", 0, limits.restSeconds, true);
   const notes = bounded(input.notes ?? "", "Notes", 500, false);
+  const unilateral = (input.tracking === "weight_reps" || input.tracking === "bodyweight_reps") && input.unilateral === true;
   if (input.id !== undefined && !isId(input.id)) throw new WorkoutInputError("That exercise no longer exists.");
 
-  const values = [name, input.tracking, input.equipment, barKg, restSeconds, primary, secondary, notes];
+  const values = [name, input.tracking, input.equipment, barKg, restSeconds, primary, secondary, notes, unilateral];
   const { rows: [row] } = input.id
     ? await query<{ id: string }>(
       `UPDATE exercises SET name = $2, tracking = $3, equipment = $4, bar_kg = $5, rest_seconds = $6,
-          primary_muscle = $7, secondary_muscles = $8, notes = $9 WHERE id = $1 RETURNING id`,
+          primary_muscle = $7, secondary_muscles = $8, notes = $9, unilateral = $10 WHERE id = $1 RETURNING id`,
       [input.id, ...values],
     )
     : await query<{ id: string }>(
-      `INSERT INTO exercises (name, tracking, equipment, bar_kg, rest_seconds, primary_muscle, secondary_muscles, notes)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      `INSERT INTO exercises (name, tracking, equipment, bar_kg, rest_seconds, primary_muscle, secondary_muscles, notes, unilateral)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
       values,
     );
   if (!row) throw new WorkoutInputError("That exercise no longer exists.");

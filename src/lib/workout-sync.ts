@@ -277,11 +277,30 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
 const measures = (value: unknown, keys: readonly string[]) => record(value) && keys.every((key) => numberOrNull(value[key]));
 const MEASURES = ["reps", "load", "rpe", "duration", "distance"] as const;
 
+function actualShape(value: unknown): boolean {
+  return measures(value, MEASURES) && ((value as Record<string, unknown>).repsRight === undefined || numberOrNull((value as Record<string, unknown>).repsRight));
+}
+
 function setShape(value: unknown): boolean {
   return record(value) && typeof value.id === "string" && typeof value.warmup === "boolean" &&
-    measures(value.target, [...MEASURES, "repsMax"]) && measures(value.actual, MEASURES) &&
+    measures(value.target, [...MEASURES, "repsMax"]) && actualShape(value.actual) &&
     record(value.custom) && Object.values(value.custom).every((item) => typeof item === "string" || typeof item === "number") &&
     (value.loggedAt === null || typeof value.loggedAt === "string");
+}
+
+function normalizeDraft(draft: WorkoutDraft): WorkoutDraft {
+  let changed = false;
+  const blocks = draft.blocks.map((block) => {
+    let blockChanged = false;
+    const sets = block.sets.map((set) => {
+      if (set.actual.repsRight !== undefined) return set;
+      blockChanged = true;
+      changed = true;
+      return { ...set, actual: { ...set.actual, repsRight: null } };
+    });
+    return blockChanged ? { ...block, sets } : block;
+  });
+  return changed ? { ...draft, blocks } : draft;
 }
 
 function blockShape(value: unknown): boolean {
@@ -319,7 +338,9 @@ function parseCopy(raw: string): Copy | null {
   }
   if (!record(parsed) || !isDraftShape(parsed.draft)) return null;
   return {
-    revision: parsed.revision, draft: parsed.draft, base: isDraftShape(parsed.base) ? parsed.base : null,
+    revision: parsed.revision,
+    draft: normalizeDraft(parsed.draft),
+    base: isDraftShape(parsed.base) ? normalizeDraft(parsed.base) : null,
     sent: Array.isArray(parsed.sent) ? parsed.sent : [],
   };
 }

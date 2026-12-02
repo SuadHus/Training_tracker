@@ -14,18 +14,20 @@ export const withingsMorningWeight = `o.provider = 'withings' AND o.metric = 'bo
   AND extract(hour FROM o.observed_at AT TIME ZONE '${healthTimeZone}') < ${withingsMorningEndHour}`;
 
 
-const loggedMeasures = `s.reps, s.load_kg::float8 AS load, s.rpe::float8 AS rpe,
+const loggedMeasures = `s.reps, s.reps_right, s.load_kg::float8 AS load, s.rpe::float8 AS rpe,
   s.duration_seconds::float8 AS duration, s.distance_meters::float8 AS distance`;
 
 type MeasureRow = {
-  reps: number | null; load: number | null; rpe: number | null; duration: number | null; distance: number | null;
+  reps: number | null; reps_right?: number | null; load: number | null; rpe: number | null; duration: number | null; distance: number | null;
 };
 
 const measuresOf = (row: MeasureRow): Measures => ({
-  reps: row.reps, load: row.load, rpe: row.rpe, duration: row.duration, distance: row.distance,
+  reps: row.reps,
+  ...("reps_right" in row ? { repsRight: row.reps_right ?? null } : {}),
+  load: row.load, rpe: row.rpe, duration: row.duration, distance: row.distance,
 });
 
-export type PublicExercise = Pick<ExerciseInfo, "id" | "name" | "tracking" | "equipment" | "barKg" | "primaryMuscle" | "secondaryMuscles">;
+export type PublicExercise = Pick<ExerciseInfo, "id" | "name" | "tracking" | "equipment" | "barKg" | "primaryMuscle" | "secondaryMuscles" | "unilateral">;
 export type PublicSet = { id: string; warmup: boolean; measures: Measures; custom: CustomValues };
 export type PublicBlock = { id: string; exercise: PublicExercise; notes: string; sets: PublicSet[] };
 export type PublicWorkout = {
@@ -35,16 +37,16 @@ export type PublicWorkout = {
 };
 
 const exerciseFields = `e.id AS exercise_id, e.name, e.tracking, e.equipment, e.bar_kg::float8 AS bar_kg,
-  e.primary_muscle, e.secondary_muscles`;
+  e.primary_muscle, e.secondary_muscles, e.unilateral`;
 
 type ExerciseFieldsRow = {
   exercise_id: string; name: string; tracking: Tracking; equipment: Equipment; bar_kg: number | null;
-  primary_muscle: string; secondary_muscles: string[];
+  primary_muscle: string; secondary_muscles: string[]; unilateral: boolean;
 };
 
 const publicExercise = (row: ExerciseFieldsRow): PublicExercise => ({
   id: row.exercise_id, name: row.name, tracking: row.tracking, equipment: row.equipment, barKg: row.bar_kg,
-  primaryMuscle: row.primary_muscle, secondaryMuscles: row.secondary_muscles,
+  primaryMuscle: row.primary_muscle, secondaryMuscles: row.secondary_muscles, unilateral: row.unilateral,
 });
 
 const sessionOrder = "coalesce(started_at, completed_at, created_at)";
@@ -107,7 +109,7 @@ export async function publicWorkout(id: string): Promise<PublicWorkout | null> {
     id: workout.id, title: workout.title, day: workout.day, notes: workout.notes,
     minutes: shownMinutes(workout.duration_minutes, workout.started_at ?? workout.first_logged, workout.last_logged),
     blocks, fields, vitals,
-    summary: summarizeSets(rows.map((row) => ({ warmup: row.warmup, actual: measuresOf(row), loggedAt: "logged" }))),
+    summary: summarizeSets(rows.map((row) => ({ warmup: row.warmup, actual: measuresOf(row), loggedAt: "logged", unilateral: row.unilateral }))),
     muscles: [...muscles].map(([name, sets]) => ({ name, sets })).sort((a, b) => b.sets - a.sets || a.name.localeCompare(b.name)),
     newer: newer ?? null,
     older: older ?? null,
@@ -208,16 +210,19 @@ export async function publicWeeks(options: { limit?: number } = {}): Promise<Wee
     const stamps = own.map((set) => set.logged_at);
     const first = stamps.length ? new Date(Math.min(...stamps.map(Number))) : null;
     const last = stamps.length ? new Date(Math.max(...stamps.map(Number))) : null;
-    const asDocs = own.map((set) => ({ warmup: set.warmup, actual: measuresOf(set), loggedAt: set.logged_at.toISOString() }));
+    const asDocs = own.map((set) => ({
+      warmup: set.warmup, actual: measuresOf(set), loggedAt: set.logged_at.toISOString(), unilateral: set.unilateral,
+    }));
     const total = summarizeSets(asDocs);
 
     const blocks: SessionBlock[] = [];
     for (const [, group] of Map.groupBy(own.filter((set) => !set.warmup), (set) => set.block_id)) {
       const work = group.map((set) => ({ warmup: false, actual: measuresOf(set), loggedAt: "logged" }));
-      const top = topSet(work);
+      const exercise = publicExercise(group[0]);
+      const top = topSet(work, exercise.unilateral);
       blocks.push({
-        exercise: publicExercise(group[0]),
-        runs: collapseSets(work.map((set) => ({ measures: set.actual, warmup: false }))),
+        exercise,
+        runs: collapseSets(work.map((set) => ({ measures: set.actual, warmup: false })), exercise.unilateral),
         top: top ? top.actual : null,
       });
     }
@@ -239,31 +244,36 @@ export async function publicWeeks(options: { limit?: number } = {}): Promise<Wee
 }
 
 export type BestLift = {
-  exerciseId: string; name: string; equipment: Equipment; barKg: number | null; load: number; reps: number;
+  exerciseId: string; name: string; equipment: Equipment; barKg: number | null; unilateral: boolean;
+  load: number; reps: number | null; repsRight: number | null;
   estimate: number; day: string; workoutId: string;
 };
 
 export async function publicBestLifts(limit = 6): Promise<BestLift[]> {
   const { rows } = await query<{
-    exercise_id: string; name: string; equipment: Equipment; bar_kg: number | null; load: number; reps: number;
+    exercise_id: string; name: string; equipment: Equipment; bar_kg: number | null; unilateral: boolean;
+    load: number; reps: number | null; reps_right: number | null;
     estimate: number; day: string; workout_id: string;
   }>(
     `SELECT * FROM (
-        SELECT DISTINCT ON (e.id) e.id AS exercise_id, e.name, e.equipment, e.bar_kg::float8 AS bar_kg,
-            s.load_kg::float8 AS load, s.reps,
-            (s.load_kg * CASE WHEN s.reps = 1 THEN 1 ELSE 1 + s.reps / 30.0 END)::float8 AS estimate,
+        SELECT DISTINCT ON (e.id) e.id AS exercise_id, e.name, e.equipment, e.bar_kg::float8 AS bar_kg, e.unilateral,
+            s.load_kg::float8 AS load, s.reps, s.reps_right,
+            (s.load_kg * CASE WHEN r.n = 1 THEN 1 ELSE 1 + r.n / 30.0 END)::float8 AS estimate,
             w.local_day::text AS day, w.id AS workout_id
           FROM workout_sets s JOIN workouts w ON w.id = s.workout_id AND w.status = 'completed'
           JOIN exercises e ON e.id = s.exercise_id
-          WHERE s.logged_at IS NOT NULL AND NOT s.warmup AND s.load_kg > 0 AND s.reps BETWEEN 1 AND 10
+          CROSS JOIN LATERAL (
+            SELECT CASE WHEN e.unilateral THEN GREATEST(coalesce(s.reps, 0), coalesce(s.reps_right, 0)) ELSE coalesce(s.reps, 0) END AS n
+          ) r
+          WHERE s.logged_at IS NOT NULL AND NOT s.warmup AND s.load_kg > 0 AND r.n BETWEEN 1 AND 10
             AND e.tracking = 'weight_reps' AND e.equipment = 'barbell'
           ORDER BY e.id, estimate DESC, w.local_day DESC, s.id
       ) best ORDER BY estimate DESC, name, exercise_id LIMIT $1`,
     [limit],
   );
   return rows.map((row) => ({
-    exerciseId: row.exercise_id, name: row.name, equipment: row.equipment, barKg: row.bar_kg, load: row.load,
-    reps: row.reps, estimate: row.estimate, day: row.day, workoutId: row.workout_id,
+    exerciseId: row.exercise_id, name: row.name, equipment: row.equipment, barKg: row.bar_kg, unilateral: row.unilateral,
+    load: row.load, reps: row.reps, repsRight: row.reps_right, estimate: row.estimate, day: row.day, workoutId: row.workout_id,
   }));
 }
 
